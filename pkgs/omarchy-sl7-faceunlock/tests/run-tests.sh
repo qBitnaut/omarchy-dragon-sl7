@@ -69,6 +69,50 @@ fi
 check "lid gate: closed" env SL7_LID_STATE=closed "$LIB/lid-closed"
 check_not "lid gate: open" env SL7_LID_STATE=open "$LIB/lid-closed"
 
+# --- camera guard (same gate) -----------------------------------------------------
+# Stand-in busctl: sleeps 10 s ("exec" so timeout kills the sleep itself), or says
+# the lid is open. SL7_LID_STATE is unset here, so the real lookup path runs.
+G=$T/gate
+mkdir -p "$G/sys-ok/class/video4linux/v4l-subdev0" "$G/sys-other/class/video4linux/v4l-subdev0" "$G/sys-none"
+echo "vd55g1 2-0010" >"$G/sys-ok/class/video4linux/v4l-subdev0/name"
+echo "ov01a10 1-0036" >"$G/sys-other/class/video4linux/v4l-subdev0/name"
+printf '#!/bin/bash\nexec sleep 10\n' >"$G/busctl-sleep"
+printf '#!/bin/bash\necho "b false"\n' >"$G/busctl-open"
+chmod +x "$G/busctl-sleep" "$G/busctl-open"
+touch "$G/camera"
+printf '[video]\n; device_path = /nope\ndevice_path = %s/cfg-camera\n' "$G" >"$G/config-cfg.ini"
+printf '[video]\ndevice_path=%s/camera\n' "$G" >"$G/config-ok.ini"
+gate() { # sysfs-root busctl [VAR=value...]
+  local sys=$1 bus=$2
+  shift 2
+  env -u SL7_LID_STATE SL7_CAMERA="$G/missing" SL7_HOWDY_CONFIG="$G/none.ini" \
+    SL7_SYSFS_ROOT="$sys" SL7_BUSCTL="$bus" "$@" "$LIB/lid-closed"
+}
+check "camera guard: device missing skips face" gate "$G/sys-ok" "$G/busctl-open"
+check "camera guard: configured device_path missing skips face" gate "$G/sys-ok" "$G/busctl-open" SL7_HOWDY_CONFIG="$G/config-cfg.ini" SL7_CAMERA="$G/camera"
+check "camera guard: no vd55g subdev skips face" gate "$G/sys-other" "$G/busctl-open" SL7_CAMERA="$G/camera"
+check "camera guard: no subdev at all skips face" gate "$G/sys-none" "$G/busctl-open" SL7_CAMERA="$G/camera"
+check_not "camera guard: device and vd55g present, lid open, face allowed" gate "$G/sys-ok" "$G/busctl-open" SL7_CAMERA="$G/camera"
+check_not "camera guard: configured device_path present, face allowed" gate "$G/sys-ok" "$G/busctl-open" SL7_HOWDY_CONFIG="$G/config-ok.ini" SL7_CAMERA="$G/missing"
+t0=$EPOCHREALTIME
+gate "$G/sys-ok" "$G/busctl-sleep" >/dev/null 2>&1
+rc=$?
+t1=$EPOCHREALTIME
+if ((rc == 0 && (${t1/./} - ${t0/./}) < 1000000)); then
+  ok_ "camera guard: missing device returns in under 1 s past a busctl that sleeps 10 s"
+else
+  bad_ "camera guard: missing device returns in under 1 s past a busctl that sleeps 10 s (rc=$rc)"
+fi
+t0=$EPOCHREALTIME
+gate "$G/sys-ok" "$G/busctl-sleep" SL7_CAMERA="$G/camera" SL7_BUSCTL_TIMEOUT=0.3 >/dev/null 2>&1
+rc=$?
+t1=$EPOCHREALTIME
+if ((rc == 1 && (${t1/./} - ${t0/./}) < 5000000)); then
+  ok_ "camera guard: a hung busctl is cut off and face is allowed (today's behaviour)"
+else
+  bad_ "camera guard: a hung busctl is cut off and face is allowed (rc=$rc)"
+fi
+
 # --- PAM: sudo ------------------------------------------------------------------
 fresh_env
 check "sudo enable" "$H" pam-enable sudo

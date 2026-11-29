@@ -1,12 +1,25 @@
 #!/bin/bash
-# omarchy-sl7-faceunlock lid gate, run by pam_exec before pam_howdy.
-# Exit 0 when the lid is closed (pam_howdy is then skipped), 1 otherwise.
+# omarchy-sl7-faceunlock gate, run by pam_exec before pam_howdy.
+# Exit 0 when face unlock should be skipped (pam_howdy is then skipped and the
+# password prompt follows), 1 otherwise. It can only skip face, never grant it.
+# Skip when:
+#   - the lid is closed, or
+#   - the camera howdy would open does not exist, or
+#   - no IR sensor (vd55g*) is bound to a v4l-subdev.
+# A missing camera otherwise reaches howdy, which reports a failed login that
+# pam_faillock counts, and sudo can wait on it for a long time.
 #
 # howdy's abort_if_lid_closed and Omarchy's omarchy-hw-laptop-closed only read
 # /proc/acpi/button/lid, which a devicetree machine such as the Surface
 # Laptop 7 does not have. logind knows the real switch state.
 #
-# SL7_LID_STATE=closed|open overrides the lookup (tests only).
+# pam_exec has no timeout, so the camera checks use bash builtins and stat only
+# (no device open, no udev wait) and run before the one blocking call, busctl,
+# which is bounded by timeout(1).
+#
+# Tests only: SL7_LID_STATE=closed|open overrides the lid lookup; SL7_CAMERA,
+# SL7_HOWDY_CONFIG, SL7_SYSFS_ROOT, SL7_BUSCTL and SL7_BUSCTL_TIMEOUT move the
+# inputs. A wrong value can only skip face unlock, never allow it.
 
 PATH=/usr/bin:/bin
 
@@ -15,11 +28,34 @@ closed) exit 0 ;;
 open) exit 1 ;;
 esac
 
+camera=${SL7_CAMERA:-/dev/v4l/by-id/sl7-ir-camera}
+config=${SL7_HOWDY_CONFIG:-/etc/howdy/config.ini}
+if [[ -r $config ]]; then
+  while IFS= read -r line; do
+    if [[ $line =~ ^[[:space:]]*device_path[[:space:]]*=[[:space:]]*([^[:space:]]+) ]]; then
+      camera=${BASH_REMATCH[1]}
+      break
+    fi
+  done <"$config"
+fi
+[[ -e $camera ]] || exit 0
+
+sensor=0
+for name in "${SL7_SYSFS_ROOT:-/sys}"/class/video4linux/v4l-subdev*/name; do
+  [[ -r $name ]] || continue
+  read -r sensor_name <"$name"
+  if [[ $sensor_name == vd55g* ]]; then
+    sensor=1
+    break
+  fi
+done
+((sensor)) || exit 0
+
 for state in /proc/acpi/button/lid/*/state; do
   [[ -r $state ]] || continue
   [[ $(<"$state") == *closed* ]] && exit 0
 done
 
-out=$(busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 \
+out=$(timeout --kill-after=1 "${SL7_BUSCTL_TIMEOUT:-2}" "${SL7_BUSCTL:-busctl}" --timeout=2 --system get-property org.freedesktop.login1 /org/freedesktop/login1 \
   org.freedesktop.login1.Manager LidClosed 2>/dev/null) || exit 1
 [[ $out == "b true" ]]

@@ -178,6 +178,17 @@ inert. `/usr/lib/sl7-faceunlock/lid-closed` asks logind (`busctl ... LidClosed`)
 and `pam_exec` skips pam_howdy when the lid is shut, so an external-monitor
 setup never wakes the camera. It fails open when logind cannot be queried.
 
+The same gate also skips face unlock, and so falls through to the password,
+when there is nothing to scan with: the camera howdy would open (`device_path`
+in `/etc/howdy/config.ini`, default `/dev/v4l/by-id/sl7-ir-camera`) does not
+exist, or no `/sys/class/video4linux/v4l-subdev*/name` starts with `vd55g` (the
+IR sensor driver). Without this, howdy reports "cannot open configured camera"
+as an ordinary failed login, `pam_faillock` counts it, and sudo can wait a long
+time. The checks use bash builtins and stat only, before any D-Bus call, and the
+`busctl` call is bounded by `timeout 2`, because `pam_exec` has no timeout. The
+gate can only skip face, never grant it, and a broken gate falls back to the
+previous behaviour.
+
 ## Lock screen
 
 Lock screen menu > Install and enable runs
@@ -394,6 +405,6 @@ failure). Its lock block also proves `tests/omarchy-compat.sh` against the
 fixture checkout in `tests/fixtures/omarchy-min`: it passes there and fails
 when a token such as `Color.lock.borderError` is removed.
 Hooks: `SL7_PAM_DIR`, `SL7_VENDOR_PAM_DIR`, `SL7_STATE_DIR`, `SL7_PAM_MODULE`,
-`SL7_FAILLOCK_MODULE`, `SL7_BRIDGE_FOREIGN_FILE`, `SL7_LID_GATE`, `SL7_LID_STATE`, `SL7_HOWDY_BIN`, `SL7_HOWDY_CONFIG`,
+`SL7_FAILLOCK_MODULE`, `SL7_BRIDGE_FOREIGN_FILE`, `SL7_LID_GATE`, `SL7_LID_STATE`, `SL7_CAMERA`, `SL7_SYSFS_ROOT`, `SL7_BUSCTL`, `SL7_BUSCTL_TIMEOUT`, `SL7_HOWDY_BIN`, `SL7_HOWDY_CONFIG`,
 `SL7_MENU_FILE`, `SL7_PLUGIN_DIR`, `SL7_ASSUME_ROOT=1`, `SL7_NO_SYSTEMCTL=1`.
 The hooks are ignored when running as root.
