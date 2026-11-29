@@ -40,7 +40,7 @@ would take a strobe output from the `st,leds` property. So this `vd55g`:
 ## Layout
 
 ```
-/usr/src/omarchy-sl7-camera-<pkgver>-<pkgrel>/
+/usr/src/omarchy-sl7-camera-<pkgver>.<pkgrel>/
   dkms.conf  Makefile
   vd55g.c  vd55g-fw.h  ov02c10.c        (patched at package build time)
 ```
@@ -63,4 +63,4 @@ with `sl7cam-*` applied. Both modules carry `MODULE_INFO(omarchy_sl7_camera, <ve
 
 Move the `ov02c10` pin (`_kernel_tag`, `_omarchy_pkgs` in the PKGBUILD) with the
 b2sums, and re-check that 2935 is still the only Omarchy patch that touches
-`ov02c10.c`. Bump `pkgrel` for any change: the DKMS version is `<pkgver>-<pkgrel>`.
+`ov02c10.c`. Bump `pkgrel` for any change: the DKMS version is `<pkgver>.<pkgrel>`.

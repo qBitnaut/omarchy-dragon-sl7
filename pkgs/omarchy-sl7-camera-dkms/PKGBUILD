@@ -12,7 +12,8 @@
 # contains no boot hook and changes no device tree: see README.md.
 
 pkgname=omarchy-sl7-camera-dkms
-# Our own version. The DKMS module version is <pkgver>-<pkgrel>, so a new
+# Our own version. The DKMS module version is <pkgver>.<pkgrel> (DKMS splits a
+# source directory name at its last hyphen, so it cannot hold one), so a new
 # pkgrel is a new DKMS build, and modinfo -F omarchy_sl7_camera shows it.
 pkgver=0.1
 pkgrel=1
@@ -37,7 +38,7 @@ _omarchy_raw="https://raw.githubusercontent.com/omacom/omarchy-pkgs/$_omarchy_pk
 _vd55g_fw=e519457ec5e379a791a6a28e8dbda03499c75bb7  # 2026-07-21
 
 # The dkms module version: see pkgver.
-_dkms_ver=$pkgver-$pkgrel
+_dkms_ver=$pkgver.$pkgrel
 
 source=(
   "ov02c10-$_kernel_tag.c::https://raw.githubusercontent.com/gregkh/linux/$_kernel_tag/drivers/media/i2c/ov02c10.c"
@@ -61,7 +62,7 @@ b2sums=('655f5a7e24075f4bc25c53740be6e81d8d8ae01cf48814c7b964847fc07b7c150fbaf1f
         'ab25d2489e8eb5bbff6f58f2a891ca28b6e3820189e6b55c1e0fd2944642ac45589d3d0e0e43b4704196f658e4b96e245a67503d24bcfed652b99f1e6da39740'
         'db911a835c54f12a1dffb48db581b026496c9303619703d2c8c1d50cbf6c2825f241c130757a247bf89a7da020d43356cdbb4699d226d615514f572bb8976778'
         '23679ea9608726982075295d8846ac6be564b64119836cf8705f228b159330b2c349302da47455511e06fe4d716bad575b43682dcf78139317fe24d117c869d0'
-        '0fa1077cb736de9241b994b63f1dcc6980bc98e4e907608d3aed88c6d1d168f96f7ab0ec7430ff2ef313cced2261c4b963302b2542bb13b37dc962a8f4e45076'
+        'a46829ef5a2d106a3fabb1f519790b8d2b7d62c0196d3cbeb9c431edf61208c28f1f6de5860ae2ede7906f24beaf2bb653bfd9e341f2358f2afc3b86d263e591'
         '2743d83adb05f74b4f955e619b4071057ec288223bf72695e4f08734dd97699d49e7cea38e22eedccf7c9e319bf53fd687be8e9183d73f34ef326eb1072c374f'
         'dc0b6b034bcc80d62698da4e37be0f1b1d82c87133ffcce4fbecaf3805fcbe585114cc34a2f521381c961a5c25d4870b0022fa9b1f804dd2f73259b04977f5f7'
         '32a80b75525a908bf3dd382c3bf7c94483bc235749e2f68cbb983093825736c9493daeb8c62d399beab63fd5f85da04b9e235eb03c0907a579ca9c2540bbd8eb')
