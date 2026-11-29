@@ -6,15 +6,16 @@
 
 pkgname=omarchy-surface-sl7
 pkgver=0.1.0
-pkgrel=63
+pkgrel=64
 pkgdesc='Omarchy add-on for the Microsoft Surface Laptop 7 (Snapdragon X): initramfs, UKI device trees, touch resume, firmware installer'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 license=('MIT' 'ISC')
 groups=('omarchy-platform-qualcomm')
-depends=('omarchy' 'omarchy-sl7-keyring' 'omarchy-sl7-battery' 'linux-sl7>=7.2.8-3' 'iptsd' 'linux-firmware-qcom' 'linux-firmware-atheros' 'qcom-firmware-extract'
+depends=('omarchy' 'omarchy-sl7-keyring' 'omarchy-sl7-battery' 'iptsd' 'linux-firmware-qcom' 'linux-firmware-atheros' 'qcom-firmware-extract'
          'mkinitcpio' 'systemd' 'systemd-ukify' 'python' 'bash' 'jq' 'glib2' 'coreutils' 'gawk' 'grep')
-optdepends=('limine-mkinitcpio-hook: rebuilds the UKI and Limine entries (Omarchy default)'
+optdepends=('linux-sl7: the Surface Laptop 7 kernel (7.2.8-3 or later); the add-on also works on a kernel that carries the SL7 device trees'
+            'limine-mkinitcpio-hook: rebuilds the UKI and Limine entries (Omarchy default)'
             'msitools: --from-msi in omarchy-surface-sl7-firmware'
             'iw: Wi-Fi power save on battery (omarchy-sl7-powermode) and the opt-in policy'
             'socat: omarchy-sl7-powermode re-applies 60 Hz after a Hyprland config reload'

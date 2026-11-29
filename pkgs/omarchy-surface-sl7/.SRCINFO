@@ -1,7 +1,7 @@
 pkgbase = omarchy-surface-sl7
 	pkgdesc = Omarchy add-on for the Microsoft Surface Laptop 7 (Snapdragon X): initramfs, UKI device trees, touch resume, firmware installer
 	pkgver = 0.1.0
-	pkgrel = 63
+	pkgrel = 64
 	url = https://github.com/qBitnaut/omarchy-dragon-sl7
 	install = omarchy-surface-sl7.install
 	arch = aarch64
@@ -11,7 +11,6 @@ pkgbase = omarchy-surface-sl7
 	depends = omarchy
 	depends = omarchy-sl7-keyring
 	depends = omarchy-sl7-battery
-	depends = linux-sl7>=7.2.8-3
 	depends = iptsd
 	depends = linux-firmware-qcom
 	depends = linux-firmware-atheros
@@ -26,6 +25,7 @@ pkgbase = omarchy-surface-sl7
 	depends = coreutils
 	depends = gawk
 	depends = grep
+	optdepends = linux-sl7: the Surface Laptop 7 kernel (7.2.8-3 or later); the add-on also works on a kernel that carries the SL7 device trees
 	optdepends = limine-mkinitcpio-hook: rebuilds the UKI and Limine entries (Omarchy default)
 	optdepends = msitools: --from-msi in omarchy-surface-sl7-firmware
 	optdepends = iw: Wi-Fi power save on battery (omarchy-sl7-powermode) and the opt-in policy

@@ -4,7 +4,7 @@ Omarchy add-on package for the Microsoft Surface Laptop 7 (Snapdragon X Plus/Eli
 DT `x1e80100-microsoft-romulus13` and `-romulus15`) on Arch Linux ARM.
 
 It is made only of files, pacman hooks and drop-ins. It depends on `omarchy`,
-`linux-sl7`, `iptsd` and `linux-firmware-qcom`, is in the group
+`iptsd` and `linux-firmware-qcom` (`linux-sl7` is an optional dependency), is in the group
 `omarchy-platform-qualcomm`, and works when installed by pacman at any point
 (pacstrap or later). It does not depend on how the installer or ISO is built and
 needs no change to Omarchy. License: MIT for our files (see `LICENSE`);
