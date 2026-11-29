@@ -1,0 +1,27 @@
+arm64: dts: qcom: x1e80100-microsoft-romulus: Mark the tree as omarchy-sl7-dtbs
+
+Add the root property omarchy-sl7,dtbs-version. The PKGBUILD replaces the
+placeholder with the package version (with "+camera-dkms" for the opt-in
+variant). The running kernel exposes it as
+/proc/device-tree/omarchy-sl7,dtbs-version, so a tool can tell this build
+from Omarchy's own romulus tree, which has no such property.
+
+Origin: ours
+Upstream-Status: Inappropriate (omarchy-sl7 specific)
+
+--- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
++++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
+@@ -13,6 +13,13 @@
+ #include "hamoa-pmics.dtsi"
+
+ / {
++	/*
++	 * Marks the tree as the omarchy-sl7-dtbs build, with that package's
++	 * version, so sl7-doctor can tell it from Omarchy's own romulus tree.
++	 * Read from /proc/device-tree/omarchy-sl7,dtbs-version.
++	 */
++	omarchy-sl7,dtbs-version = "@SL7_DTBS_VERSION@";
++
+ 	aliases {
+ 		serial0 = &uart2;
+ 		i2c0 = &i2c0;
