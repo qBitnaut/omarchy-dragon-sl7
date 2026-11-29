@@ -39,7 +39,7 @@ conflicts=(linux-omarchy-dtbs linux-sl7)
 
 # SL7_CAMERA_DKMS=1 builds the variant for use with omarchy-sl7-camera-dkms,
 # which enables the IR camera and the 12 MHz front camera clock (see
-# patches/sl7-0004). Never set it without those modules: see README.md.
+# sl7-0004). Never set it without those modules: see README.md.
 _camera_dkms=${SL7_CAMERA_DKMS:-0}
 
 source=(
@@ -56,10 +56,10 @@ source=(
   "$_omarchy_raw/0068-arm64-dts-qcom-romulus-enable-PCIe3-on-the-15-only.patch"
   "$_omarchy_raw/0069-arm64-dts-qcom-romulus-keep-the-charge-limit-across-reboots.patch"
   "$_omarchy_raw/0071-arm64-dts-qcom-hamoa-fixed-GIC-LPI-tables.patch"
-  patches/sl7-0001-romulus-mark-the-tree-as-omarchy-sl7-dtbs.patch
-  patches/sl7-0002-romulus-add-the-pld-power-telemetry-node.patch
-  patches/sl7-0003-romulus13-describe-the-ir-camera-dormant.patch
-  patches/sl7-0004-romulus13-enable-the-sl7-camera-modules.patch
+  sl7-0001-romulus-mark-the-tree-as-omarchy-sl7-dtbs.patch
+  sl7-0002-romulus-add-the-pld-power-telemetry-node.patch
+  sl7-0003-romulus13-describe-the-ir-camera-dormant.patch
+  sl7-0004-romulus13-enable-the-sl7-camera-modules.patch
 )
 b2sums=('3958fea31ee1141c79ccb01ef8dea9402c9dbc44876698dab92679a017208ac620da1da35b39d7254ab667804e44130c060a924eecb04f97da8e74df08ae2a08'
         'b2d982e910598109c4d51a6de8b5ddd14b30a03100a0fb63742b9b8f8c778788433e48b916afc9bc65189e82e8326869cc0f95de4d584a21b732cf2f248b1820'

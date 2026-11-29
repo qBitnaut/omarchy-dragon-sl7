@@ -43,7 +43,7 @@ Like Omarchy's `linux-omarchy-dtbs`: from the device tree sources that
    touchscreen (QSPI), Iris, the front camera with its privacy LED, the DMICs, PCIe3 on
    the 15 inch only, the charge limit, and the 15 inch Wi-Fi rfkill. A patch the
    kernel's sources already hold is skipped, as in Omarchy's recipe.
-2. Ours, `patches/sl7-000N-*.patch`, at `--fuzz=0`:
+2. Ours, `sl7-000N-*.patch`, at `--fuzz=0`:
 
 | Patch | What | Trees |
 |---|---|---|

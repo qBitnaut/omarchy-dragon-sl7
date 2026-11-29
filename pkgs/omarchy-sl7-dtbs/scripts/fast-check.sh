@@ -4,7 +4,7 @@
 # network, no build. check-dtbs.sh checks the built trees afterwards.
 #   1. no trailing whitespace in the package
 #   2. none of our patches adds an st,leds property
-#   3. the patches in patches/ and the PKGBUILD's sources agree
+#   3. the sl7-*.patch files and the PKGBUILD's sources agree
 #   4. the PKGBUILD conflicts with linux-sl7 and linux-omarchy-dtbs
 #   5. no other package refers to this one, so nothing installs it by itself
 # Usage: fast-check.sh
@@ -23,17 +23,19 @@ if grep -rIn '[[:space:]]$' "$here"; then
 fi
 
 # An added line that assigns the property. Comments may name it.
-if grep -nE '^\+[[:space:]]*st,leds[[:space:]]*=' "$here"/patches/*.patch; then
+if grep -nE '^\+[[:space:]]*st,leds[[:space:]]*=' "$here"/sl7-*.patch; then
     fail "a patch adds st,leds"
 fi
 
-for p in "$here"/patches/*.patch; do
+# makepkg finds a local source by its file name in the package directory, so
+# the patches sit next to the PKGBUILD.
+for p in "$here"/sl7-*.patch; do
     name="${p##*/}"
-    grep -qF "patches/$name" "$here/PKGBUILD" || fail "$name is not in the PKGBUILD sources"
+    grep -qE "^  $name\$" "$here/PKGBUILD" || fail "$name is not in the PKGBUILD sources"
 done
 while IFS= read -r name; do
-    [[ -f $here/patches/$name ]] || fail "the PKGBUILD names patches/$name, which is not there"
-done < <(grep -oE 'patches/sl7-[0-9]{4}-[^[:space:]]+\.patch' "$here/PKGBUILD" | sed 's|^patches/||')
+    [[ -f $here/$name ]] || fail "the PKGBUILD names $name, which is not there"
+done < <(grep -oE '^  sl7-[0-9]{4}-[^[:space:]]+\.patch$' "$here/PKGBUILD" | sed 's|^  ||')
 
 grep -qE '^conflicts=\(.*\blinux-sl7\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-sl7"
 grep -qE '^conflicts=\(.*\blinux-omarchy-dtbs\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-omarchy-dtbs"
