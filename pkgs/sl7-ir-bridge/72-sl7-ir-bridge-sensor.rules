@@ -1,0 +1,16 @@
+# Take the IR sensor's V4L2 subdevice (the ST VD55G0 on CCI0, entity "vd55g0
+# <bus>-0010") away from the logged-in seat user. Its controls arm the IR
+# emitter (led_mode, vblank, exposure), so only sl7-ir-bridge, which runs as
+# root, may open it. Without this, 50-udev-default.rules gives the node to
+# group video and 70-uaccess.rules adds an ACL for the seat user.
+#
+# The match is on the subdevice node itself: the V4L2 core names a subdev's
+# video_device after its entity, and that name is the sysfs "name" attribute
+# (the same string sl7-ir-bridge matches with its "vd55g" prefix). The front
+# camera (ov02c10), every video node and every /dev/media* node are untouched:
+# the media device is shared with the front camera and libcamera needs it.
+#
+# Must sort after 70-uaccess.rules (which adds the tag) and before
+# 73-seat-late.rules (which turns the tag into an ACL).
+# Roll back: rm this file, udevadm control --reload, reboot.
+SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev*", ATTR{name}=="vd55g*", TAG-="uaccess", OWNER="root", GROUP="root", MODE="0600"

@@ -19,6 +19,7 @@ test_repack: test_repack.c ir_repack.c ir_repack.h
 
 check: test_repack
 	./test_repack
+	bash ./test_udev_rules.sh
 
 install: sl7-ir-bridge
 	install -Dm755 sl7-ir-bridge $(DESTDIR)$(PREFIX)/bin/sl7-ir-bridge
