@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Fast static checks of the omarchy-sl7-dtbs sources: no kernel tree, no
+# network, no build. check-dtbs.sh checks the built trees afterwards.
+#   1. no trailing whitespace in the package
+#   2. none of our patches adds an st,leds property
+#   3. the patches in patches/ and the PKGBUILD's sources agree
+#   4. the PKGBUILD conflicts with linux-sl7 and linux-omarchy-dtbs
+#   5. no other package refers to this one, so nothing installs it by itself
+# Usage: fast-check.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+failed=0
+fail() {
+    echo "fast-check: $*" >&2
+    failed=1
+}
+
+if grep -rIn '[[:space:]]$' "$here"; then
+    fail "trailing whitespace found"
+fi
+
+# An added line that assigns the property. Comments may name it.
+if grep -nE '^\+[[:space:]]*st,leds[[:space:]]*=' "$here"/patches/*.patch; then
+    fail "a patch adds st,leds"
+fi
+
+for p in "$here"/patches/*.patch; do
+    name="${p##*/}"
+    grep -qF "patches/$name" "$here/PKGBUILD" || fail "$name is not in the PKGBUILD sources"
+done
+while IFS= read -r name; do
+    [[ -f $here/patches/$name ]] || fail "the PKGBUILD names patches/$name, which is not there"
+done < <(grep -oE 'patches/sl7-[0-9]{4}-[^[:space:]]+\.patch' "$here/PKGBUILD" | sed 's|^patches/||')
+
+grep -qE '^conflicts=\(.*\blinux-sl7\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-sl7"
+grep -qE '^conflicts=\(.*\blinux-omarchy-dtbs\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-omarchy-dtbs"
+
+# Opt-in only: no existing package may depend on, recommend or provide it,
+# and no installer or bootstrap script may install it.
+others="$(grep -rIl 'omarchy-sl7-dtbs' "$repo/pkgs" "$repo/installer" "$repo/tools" 2> /dev/null |
+    grep -v "^$here/" || true)"
+if [[ -n $others ]]; then
+    echo "$others" >&2
+    fail "other files refer to omarchy-sl7-dtbs (it must stay opt-in)"
+fi
+
+if ((failed)); then
+    exit 1
+fi
+echo "fast-check: OK"

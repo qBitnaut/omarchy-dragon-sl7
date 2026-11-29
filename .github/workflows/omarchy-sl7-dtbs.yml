@@ -1,0 +1,105 @@
+name: omarchy-sl7-dtbs
+
+# The Surface Laptop 7 device trees for Omarchy's own kernel. The package is
+# opt-in (nothing depends on it, and it conflicts with linux-sl7), so a run of
+# this workflow changes nothing on an installed laptop until someone installs
+# it on purpose. Path filters: it does not start the linux-sl7 build, and
+# pushes under pkgs/linux-sl7 do not start it.
+
+on:
+  push:
+    paths:
+      - 'pkgs/omarchy-sl7-dtbs/**'
+      - '.github/workflows/omarchy-sl7-dtbs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Arch Linux ARM build environment (omacom/omarchy-pkg-builder, aarch64),
+  # pinned by digest, the same image as linux-sl7.
+  BUILDER_IMAGE: ghcr.io/omacom/omarchy-pkg-builder@sha256:a0cedbe8fb2f15aa34217ddd8a74a5e12003dc442f16f1825ab2b9e023488a63
+
+jobs:
+  fast-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Static checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -x -s bash -S warning pkgs/omarchy-sl7-dtbs/scripts/*.sh
+          pkgs/omarchy-sl7-dtbs/scripts/fast-check.sh
+
+  build:
+    needs: fast-check
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # linux-omarchy-headers comes from Omarchy's edge channel inside the
+      # container. The script builds the default package and the camera-dkms
+      # variant, and runs check-dtbs.sh (dtc compiles both trees, no st,leds,
+      # the private IR compatible, the camera defaults) on each.
+      - name: Build and check in ALARM container
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker run --rm --platform linux/arm64 --user 0 \
+            -v "$PWD/pkgs/omarchy-sl7-dtbs:/src:ro" \
+            -v "$PWD/out:/out" \
+            "$BUILDER_IMAGE" bash /src/scripts/ci-build.sh
+
+      - name: Verify package contents
+        run: |
+          set -euo pipefail
+          pkg=$(ls out/*.pkg.tar.zst | head -n1)
+          tar -tf "$pkg" | sort > out/contents.txt
+          cat out/contents.txt
+          grep -qx 'boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb' out/contents.txt
+          grep -qx 'boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus15.dtb' out/contents.txt
+          # Nothing but the two trees: no hook, script or unit that could act on
+          # an installed system.
+          if grep -vE '^(\.PKGINFO|\.BUILDINFO|\.MTREE|boot/|boot/dtbs/|boot/dtbs/linux-omarchy/|boot/dtbs/linux-omarchy/qcom/|boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus1[35]\.dtb)$' out/contents.txt; then
+            echo "unexpected files in the package" >&2
+            exit 1
+          fi
+          mkdir x
+          tar -C x -xf "$pkg" .PKGINFO
+          cat x/.PKGINFO
+          grep -qx 'conflict = linux-sl7' x/.PKGINFO
+          grep -qx 'conflict = linux-omarchy-dtbs' x/.PKGINFO
+          if grep -q '^install' x/.PKGINFO; then
+            echo "the package must not have an install script" >&2
+            exit 1
+          fi
+
+      - name: Summary, against Omarchy's own trees
+        run: |
+          {
+            echo "### omarchy-sl7-dtbs against linux-omarchy-dtbs, decompiled"
+            for f in out/vs-omarchy-*.diff; do
+              [ -f "$f" ] || continue
+              echo
+              echo "#### ${f##*/}"
+              echo '```diff'
+              head -n 400 "$f"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: omarchy-sl7-dtbs-aarch64
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
