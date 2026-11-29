@@ -11,7 +11,7 @@ it to the `omarchy-sl7` repository changes nothing on an installed laptop:
 - `pacman -Syu` never picks it up (no `replaces`, no other package needs it);
 - `pacman -S omarchy-sl7-dtbs` on a `linux-sl7` laptop asks to remove `linux-sl7`
   (`conflicts`), and the default answer is no;
-- the package contains two `.dtb` files and nothing else: no hook, no script, no unit,
+- the package contains four `.dtb` files (two sets of two) and nothing else: no hook, no script, no unit,
   no install scriptlet, and no touch of `/etc/kernel/uki.conf`.
 
 Do not install it on a laptop that runs `linux-sl7`. Installing it is the device-tree
@@ -20,10 +20,17 @@ step of the cut-over to Omarchy's kernel, together with `linux-omarchy`,
 
 ## What it ships
 
-`/boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb` and `...romulus15.dtb`.
-That is the first directory Omarchy's own `omarchy-update-qualcomm-device-trees`
-looks in, so Omarchy's UKI hook writes `DeviceTree=` and `DeviceTreeAuto=` for these
-trees and no hook of ours is needed.
+Two sets of trees, always, with the same file names (`x1e80100-microsoft-romulus13.dtb`
+and `...romulus15.dtb`):
+
+- `/boot/dtbs/linux-omarchy/qcom/`: the default trees. That is the first directory
+  Omarchy's own `omarchy-update-qualcomm-device-trees` looks in, so Omarchy's UKI hook
+  writes `DeviceTree=` and `DeviceTreeAuto=` for these trees and no hook of ours is
+  needed.
+- `/boot/dtbs/omarchy-sl7-camera/qcom/`: the camera-modules variant (see below). Nothing
+  reads it: Omarchy's writer only scans the first directory, unless pointed at this
+  one with `OMARCHY_QUALCOMM_DTB_DIR`. The name must never start with `linux-omarchy`,
+  or the writer's fallback glob could pick it.
 
 The package is `provides=(linux-omarchy-dtbs=7.3-83)` and
 `conflicts=(linux-omarchy-dtbs linux-sl7)`. Its version is `7.3-<Omarchy pkgrel>.<ours>`,
@@ -102,24 +109,26 @@ IR camera or the 12 MHz clock on its own:
   stays disabled as in `hamoa.dtsi`, and the CSIPHY0 endpoint is `status = "disabled"`.
   The front camera is exactly Omarchy's (19.2 MHz). Behaviour is Omarchy's, plus the
   marker property and the PLD node, which no stock driver binds.
-- **Camera-modules variant**, `SL7_CAMERA_DKMS=1 makepkg`, for use with
+- **Camera-modules variant**, installed to `/boot/dtbs/omarchy-sl7-camera/qcom/` by
+  the same package (built from the same sources, with `sl7-0004` added), for use with
   `omarchy-sl7-camera-dkms` once it exists: enables CCI0 and the CSIPHY0 endpoint, and
   clocks the front camera from a 12 MHz fixed clock with the 250 MHz link
-  (linux-sl7 0100). The marker reads `<version>+camera-dkms`. PR-4a is where the
-  default flips, together with a dependency on the modules. Never build or install the
-  variant without them.
+  (linux-sl7 0100). The marker reads `<version>+camera-dkms`. PR-4a is where something
+  starts to select it, together with a dependency on the modules. Never point the UKI
+  at the variant without them. The two 15 inch trees differ only in the marker.
 
 ## Checks
 
 - `scripts/fast-check.sh`: trailing whitespace, no patch adds `st,leds`, patch list and
-  PKGBUILD agree, the conflicts are there, and no other package refers to this one.
-- `scripts/check-dtbs.sh <dtb-dir> [default|camera-dkms]`: on the built trees, with
+  PKGBUILD agree, the conflicts are there, and no other package refers to this one
+  (bar `sl7-doctor` and its provenance test, which only read the name).
+- `scripts/check-dtbs.sh <dtb-dir> [default|camera-dkms]`: on each installed set, with
   `dtc` and `fdtget`: no `st,leds`, no `st,vd55g*`, no linux-sl7 QSPI compatible, the
   marker, the PLD node, the IR node and its private compatible (13 inch only), the
   camera defaults of the variant.
-- `scripts/ci-build.sh`: the container build that CI runs. It builds the default
-  package and the variant against the current edge `linux-omarchy-headers`, runs the
-  check on both, and writes a decompiled diff against Omarchy's own `romulus13` and
+- `scripts/ci-build.sh`: the container build that CI runs. It builds the
+  package against the current edge `linux-omarchy-headers`, runs the check on both
+  installed sets, checks that the two 15 inch trees differ only in the marker, and writes a decompiled diff against Omarchy's own `romulus13` and
   `romulus15` trees into the job summary.
 
 ## Updating
@@ -131,6 +140,14 @@ applies at `--fuzz=0` stops the build, which is the point. Nothing watches for d
 yet: a rebuild of this package is manual.
 
 ## Known limits
+
+- **A dtbs-only upgrade does not rebuild the UKI under limine.** The
+  `limine-mkinitcpio-hook` pacman hook has no trigger on `boot/dtbs/*` (Omarchy's
+  systemd-boot variant has). After upgrading this package alone, run
+  `sudo limine-mkinitcpio` to put the new trees into the UKI. A hook of our own would
+  have to act on boot configuration from a package that is deliberately inert, and
+  cannot be tested against limine on the build machines, so there is none. Kernel,
+  header and DKMS transactions already rebuild the UKI.
 
 - `romulus15` is untested by us. It gets Omarchy's trees, the marker and the PLD node
   (validated on the 15 inch by its author) and nothing else.

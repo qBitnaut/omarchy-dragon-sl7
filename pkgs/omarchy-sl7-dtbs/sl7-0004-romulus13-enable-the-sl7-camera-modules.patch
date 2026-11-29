@@ -1,6 +1,6 @@
 arm64: dts: qcom: x1e80100-microsoft-romulus13: Enable the SL7 camera modules
 
-Opt-in variant, applied only when SL7_CAMERA_DKMS=1, for use together with
+Variant tree set, built into /boot/dtbs/omarchy-sl7-camera/qcom/, for use together with
 the omarchy-sl7-camera-dkms modules (vd55g with the private compatible, and
 ov02c10 with 12 MHz support):
 

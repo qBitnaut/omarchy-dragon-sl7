@@ -9,8 +9,15 @@
 # that linux-omarchy-headers ships, with the headers' dtc, after Omarchy's own
 # patches for the Surface Laptop 7 (fetched from a pinned omarchy-pkgs commit,
 # checked by b2sum) and ours on top. Only the two Surface Laptop 7 trees are
-# built, and they install to the directory Omarchy's UKI device tree list
-# reads, /boot/dtbs/linux-omarchy/qcom.
+# built. Two sets of them are installed, always:
+#   /boot/dtbs/linux-omarchy/qcom/       the default trees, in the directory
+#                                        Omarchy's UKI device tree list reads
+#   /boot/dtbs/omarchy-sl7-camera/qcom/  the camera-modules variant (sl7-0004,
+#                                        marker <version>+camera-dkms), same
+#                                        file names
+# Nothing reads the second directory until something points Omarchy's writer
+# at it (OMARCHY_QUALCOMM_DTB_DIR), so it is inert. It must never be named
+# linux-omarchy*: the writer's fallback glob would pick it.
 
 pkgname=omarchy-sl7-dtbs
 _kernel=linux-omarchy
@@ -37,10 +44,10 @@ makedepends=("$_kernel-headers")
 provides=("linux-omarchy-dtbs=$pkgver-$_omarchy_rel")
 conflicts=(linux-omarchy-dtbs linux-sl7)
 
-# SL7_CAMERA_DKMS=1 builds the variant for use with omarchy-sl7-camera-dkms,
-# which enables the IR camera and the 12 MHz front camera clock (see
-# sl7-0004). Never set it without those modules: see README.md.
-_camera_dkms=${SL7_CAMERA_DKMS:-0}
+# Directory (under /boot/dtbs) of the camera-modules variant: enables the IR
+# camera and the 12 MHz front camera clock (sl7-0004), so it needs the
+# omarchy-sl7-camera-dkms modules. See README.md.
+_variant=omarchy-sl7-camera
 
 source=(
   "$_omarchy_raw/0001-arm64-dts-qcom-romulus15-add-the-QSPI-touchpad.patch"
@@ -77,7 +84,7 @@ b2sums=('3958fea31ee1141c79ccb01ef8dea9402c9dbc44876698dab92679a017208ac620da1da
         '8e200e1e12540446ab49e013c3765efe031cde85968dab468feab3e64114a5b6ce0a175e831293711a7c1bcb45481e42142211dd0bca6c8f552a7f7c26e22a16'
         'bbddaae3662cdcf76352d28d528c0ee62f5ec70ba3f0554bbe6a113102639aad975b1ee39baea35edbeb706eadb0bdf3b5173019fb2e6fb7687e5b4df81ac950'
         '8e70a15a8ef6173a10d6f3ea2e8f9d01bee47db1af0adae0c0f5697344cbc2ced618fb242e2ee6fee0680c66dfcee3fc7819472c792aa5c9349ac9c65409292c'
-        '8d5f7eaf4655299665c8016c1e9babf078c1dc33b5b68301e85f27fc608b1d59c6e415e11ddc59b59acf520a06fd04255212fb8789a60da9d166e4f0b9ef8b61')
+        'd32f1394fc88bffb876341abd52eef151677685652716b5c5a7fe794556f8880a9655934fe7a450ef56fd3d843d695a2243ad15243ab6779fae478aa77d46dfa')
 
 # A copy of the headers' tree sources, with the patches applied. A patch of
 # Omarchy's that the kernel's sources already hold is skipped (the kernel took
@@ -88,47 +95,49 @@ prepare() {
     echo "$_kernel-headers ships no device tree sources" >&2
     return 1
   }
-  case $_camera_dkms in
-    0 | 1) ;;
-    *)
-      echo "SL7_CAMERA_DKMS must be 0 or 1, not $_camera_dkms" >&2
-      return 1
-      ;;
-  esac
 
-  rm -rf tree
-  mkdir -p tree/arch/arm64/boot tree/include tree/scripts/dtc
+  # tree: sl7-0001..0003. tree-camera: sl7-0001..0004, marked +camera-dkms.
+  _prepare_tree "$build" tree 0
+  _prepare_tree "$build" tree-camera 1
+}
+
+# _prepare_tree <headers dir> <tree dir> <0|1: with sl7-0004>
+_prepare_tree() {
+  local build=$1 tree=$2 camera=$3
+
+  rm -rf "$tree"
+  mkdir -p "$tree/arch/arm64/boot" "$tree/include" "$tree/scripts/dtc"
   # The sources with their links resolved (dt-bindings/input links into
   # include/uapi), and include-prefixes' links, which point into the copy.
-  cp -rL "$build/arch/arm64/boot/dts" tree/arch/arm64/boot/
-  cp -rL "$build/include/dt-bindings" tree/include/
-  cp -a "$build/scripts/dtc/include-prefixes" tree/scripts/dtc/
+  cp -rL "$build/arch/arm64/boot/dts" "$tree/arch/arm64/boot/"
+  cp -rL "$build/include/dt-bindings" "$tree/include/"
+  cp -a "$build/scripts/dtc/include-prefixes" "$tree/scripts/dtc/"
 
   local src
   for src in "${source[@]}"; do
     src=${src##*/}
     [[ $src == *.patch ]] || continue
     if [[ $src == sl7-* ]]; then
-      [[ $src == sl7-0004-* && $_camera_dkms != 1 ]] && continue
-      echo "Applying $src..."
-      patch -d tree -Np1 --fuzz=0 < "$src"
+      [[ $src == sl7-0004-* && $camera != 1 ]] && continue
+      echo "Applying $src to $tree..."
+      patch -d "$tree" -Np1 --fuzz=0 < "$src"
     else
-      if patch -d tree -Rp1 --fuzz=0 --dry-run -sf < "$src" > /dev/null 2>&1; then
+      if patch -d "$tree" -Rp1 --fuzz=0 --dry-run -sf < "$src" > /dev/null 2>&1; then
         echo "::warning file=pkgs/$pkgname/PKGBUILD,title=Patch already in the kernel::Skipping $src: the kernel's sources have it. Remove it from this recipe."
         continue
       fi
-      echo "Applying $src..."
-      patch -d tree -Np1 --fuzz=0 < "$src"
+      echo "Applying $src to $tree..."
+      patch -d "$tree" -Np1 --fuzz=0 < "$src"
     fi
   done
 
   # sl7-0001 names this build in the tree.
   local version=$pkgver-$pkgrel
-  (( _camera_dkms == 1 )) && version+="+camera-dkms"
+  [[ $camera == 1 ]] && version+="+camera-dkms"
   sed -i "s|@SL7_DTBS_VERSION@|$version|" \
-    tree/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
-  if grep -rq '@SL7_DTBS_VERSION@' tree/arch/arm64/boot/dts/qcom; then
-    echo "the tree still holds the version placeholder" >&2
+    "$tree/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi"
+  if grep -rq '@SL7_DTBS_VERSION@' "$tree/arch/arm64/boot/dts/qcom"; then
+    echo "$tree still holds the version placeholder" >&2
     return 1
   fi
 }
@@ -136,18 +145,22 @@ prepare() {
 # As Kbuild builds a tree, with the headers' dtc. Every tree gets the symbols
 # an overlay needs (-@), as in linux-omarchy-dtbs.
 build() {
-  cd tree
-  local prefixes=scripts/dtc/include-prefixes dts out model
-  rm -rf ../dtbs
-  mkdir -p ../dtbs
-  for model in romulus13 romulus15; do
-    dts=arch/arm64/boot/dts/qcom/x1e80100-microsoft-$model.dts
-    out=../dtbs/$(basename "${dts%.dts}")
-    gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
-      -I "$prefixes" -o "$out.pre.dts" "$dts"
-    "/usr/src/$_kernel/scripts/dtc/dtc" -q -@ -O dtb -b 0 \
-      -i "${dts%/*}" -i "$prefixes" -o "$out.dtb" "$out.pre.dts"
-    rm "$out.pre.dts"
+  local prefixes=scripts/dtc/include-prefixes dts out model tree
+  rm -rf dtbs
+  for tree in tree tree-camera; do
+    mkdir -p "dtbs/$tree"
+    for model in romulus13 romulus15; do
+      dts=arch/arm64/boot/dts/qcom/x1e80100-microsoft-$model.dts
+      out=$PWD/dtbs/$tree/x1e80100-microsoft-$model
+      (
+        cd "$tree"
+        gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+          -I "$prefixes" -o "$out.pre.dts" "$dts"
+        "/usr/src/$_kernel/scripts/dtc/dtc" -q -@ -O dtb -b 0 \
+          -i "${dts%/*}" -i "$prefixes" -o "$out.dtb" "$out.pre.dts"
+        rm "$out.pre.dts"
+      )
+    done
   done
 }
 
@@ -157,7 +170,6 @@ package() {
   local built_from
   built_from=$(pacman -Q "$_kernel-headers") || return
   pkgdesc+=" (built from ${built_from/ / })"
-  (( _camera_dkms == 1 )) && pkgdesc+=", with the camera modules enabled"
 
   # A tree can need a driver change from the kernel it was built from, so it
   # never installs next to an older kernel. A newer kernel runs these trees.
@@ -169,7 +181,9 @@ package() {
   depends=("$_kernel>=$needs" 'systemd-stub-omarchy')
 
   # Under the kernel's name, where Omarchy's UKI device tree list looks first.
-  install -Dm644 -t "$pkgdir/boot/dtbs/$_kernel/qcom" dtbs/*.dtb
+  install -Dm644 -t "$pkgdir/boot/dtbs/$_kernel/qcom" dtbs/tree/*.dtb
+  # The camera-modules variant, same file names, where nothing reads it.
+  install -Dm644 -t "$pkgdir/boot/dtbs/$_variant/qcom" dtbs/tree-camera/*.dtb
 
   # /boot is the ESP, whose mount gives every directory mode 700 (dmask=0077).
   # The same mode here, or pacman warns that each one differs on every upgrade.

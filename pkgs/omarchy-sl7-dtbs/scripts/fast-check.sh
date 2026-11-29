@@ -6,7 +6,8 @@
 #   2. none of our patches adds an st,leds property
 #   3. the sl7-*.patch files and the PKGBUILD's sources agree
 #   4. the PKGBUILD conflicts with linux-sl7 and linux-omarchy-dtbs
-#   5. no other package refers to this one, so nothing installs it by itself
+#   5. no other package refers to this one (bar the two allowed readers), so
+#      nothing installs it by itself
 # Usage: fast-check.sh
 set -euo pipefail
 
@@ -41,12 +42,18 @@ grep -qE '^conflicts=\(.*\blinux-sl7\b' "$here/PKGBUILD" || fail "PKGBUILD does 
 grep -qE '^conflicts=\(.*\blinux-omarchy-dtbs\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-omarchy-dtbs"
 
 # Opt-in only: no existing package may depend on, recommend or provide it,
-# and no installer or bootstrap script may install it.
+# and no installer or bootstrap script may install it. Two files only read
+# the name, to report which package owns a device tree: sl7-doctor, and the
+# test that feeds it a fake pacman.
+allowed=(
+    "$repo/pkgs/omarchy-surface-sl7/sl7-doctor"
+    "$repo/pkgs/omarchy-surface-sl7/tests/doctor-provenance.sh"
+)
 others="$(grep -rIl 'omarchy-sl7-dtbs' "$repo/pkgs" "$repo/installer" "$repo/tools" 2> /dev/null |
-    grep -v "^$here/" || true)"
+    grep -v "^$here/" | grep -vxF "$(printf '%s\n' "${allowed[@]}")" || true)"
 if [[ -n $others ]]; then
     echo "$others" >&2
-    fail "other files refer to omarchy-sl7-dtbs (it must stay opt-in)"
+    fail "other files refer to omarchy-sl7-dtbs (it must stay opt-in; allowed readers are listed in fast-check.sh)"
 fi
 
 if ((failed)); then
