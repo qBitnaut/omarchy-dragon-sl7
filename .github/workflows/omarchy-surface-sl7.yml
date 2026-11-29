@@ -41,7 +41,7 @@ jobs:
             omarchy-surface-sl7-camera-stage omarchy-sl7-preupdate-check \
             omarchy-surface-sl7-low-battery-poweroff
           shellcheck -x -s bash -S warning tests/doctor-provenance.sh
-          tests/doctor-provenance.sh
+          bash tests/doctor-provenance.sh
           luac5.4 -p guard-pro-audio.lua
           for f in sl7-vrr-rate sl7-proftop sl7-camera-tuning; do
             python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f"
