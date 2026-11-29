@@ -1,0 +1,184 @@
+arm64: dts: qcom: x1e80100-microsoft-romulus13: Describe the IR camera, dormant
+
+IR camera of the Surface Laptop 7 13.8 inch (ACPI CAMI, MSHW0472): an ST
+VD55G0 on CCI0 master 0 (gpio101/102, 400 kHz) at 0x10, one data lane on
+CSIPHY0 (port@0 of Omarchy's CAMSS node), 378 MHz link, reset on gpio109,
+rails LDO2_M 1.2 V, LDO4_M 1.8 V and LDO6_M 1.8 V pinned, MCLK0 (gpio96).
+Same wiring as linux-sl7 patch 0044, in Omarchy's CAMSS layout.
+
+Illuminator safety (the omarchy-sl7 binding contract):
+ - compatible = "omarchy-sl7,vd55g0-ir", with no "st,vd55g0" fallback, so
+   the vd55g0 driver of Omarchy's kernel never binds this node;
+ - the strobe output is the private property omarchy-sl7,strobe-gpio, not
+   the st,leds property of the ST binding. No tree of this package has it;
+ - no link to a flash LED, and &pm8550_flash stays disabled;
+ - the camera indicator is the "privacy" LED, as for the front camera.
+
+Dormant: CCI0 stays disabled (as in hamoa.dtsi) and the CSIPHY0 endpoint is
+disabled. CAMSS creates the sensor links and the sensor device nodes only
+once every sensor it lists has bound, so a listed IR sensor whose driver is
+absent would also stop the front camera from appearing. The next patch
+enables both, for the camera-modules variant.
+
+Origin: ours; linux-sl7 patches 0044, 0097 and 0102
+Upstream-Status: Not submitted
+
+--- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus13.dts
++++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus13.dts
+@@ -8,6 +8,7 @@
+ #include <dt-bindings/clock/qcom,x1e80100-camcc.h>
+ #include <dt-bindings/dma/qcom-gpi.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/media/video-interfaces.h>
+
+ #include "x1e80100-microsoft-romulus.dtsi"
+
+@@ -88,6 +89,34 @@
+ 			regulator-max-microvolt = <2800000>;
+ 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+ 		};
++
++		/*
++		 * IR camera rails (ACPI CAMI, MSHW0472), as the Windows module
++		 * resources vote them. Every rail is pinned (min = max): ST's
++		 * binding text says 2.8 V for vana, but Windows uses 1.8 V on this
++		 * module, so vreg_l6m_1p8 must never be raised. LDO6_M has no
++		 * known parent supply.
++		 */
++		vreg_l2m_1p2: ldo2 {
++			regulator-name = "vreg_l2m_1p2";
++			regulator-min-microvolt = <1200000>;
++			regulator-max-microvolt = <1200000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l4m_1p8: ldo4 {
++			regulator-name = "vreg_l4m_1p8";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
++
++		vreg_l6m_1p8: ldo6 {
++			regulator-name = "vreg_l6m_1p8";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
++		};
+ 	};
+ };
+
+@@ -98,6 +127,23 @@
+ 	status = "okay";
+
+ 	ports {
++		/*
++		 * port@0 is CSIPHY0: the IR camera, on one data lane. Disabled in
++		 * this build. CAMSS creates the links and device nodes of every
++		 * camera only once all the sensors it lists have bound, so a listed
++		 * IR sensor that never binds (its driver is not installed) would also
++		 * hold back the front camera. The omarchy-sl7-camera-dkms variant of
++		 * this package enables it.
++		 */
++		port@0 {
++			csiphy0_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0>;
++				remote-endpoint = <&vd55g0_ep>;
++				status = "disabled";
++			};
++		};
++
+ 		/* port@3 is CSIPHY4: the front camera, on two data lanes. */
+ 		port@3 {
+ 			csiphy4_ep: endpoint {
+@@ -109,6 +155,67 @@
+ 	};
+ };
+
++/*
++ * CCI0 stays disabled, as hamoa.dtsi has it, so the IR sensor below is only
++ * described, not instantiated. The omarchy-sl7-camera-dkms variant enables it.
++ */
++&cci0_i2c0 {
++	/* The Windows module description asks for FAST mode (400 kHz) */
++	clock-frequency = <400000>;
++
++	/*
++	 * IR camera, ST VD55G0 (ACPI CAMI, SMO55F0 / MSHW0472), driven by the
++	 * omarchy-sl7-camera-dkms vd55g module only.
++	 *
++	 * The compatible is private and `st,vd55g0` is deliberately absent, so
++	 * the vd55g0 driver of Omarchy's kernel can never bind this node. That
++	 * driver has no illuminator safety: it would take a strobe from
++	 * `st,leds`. There is no `st,leds` in any tree of this package. The
++	 * strobe output is the private `omarchy-sl7,strobe-gpio` property below,
++	 * which only our module reads, and which it honours only behind its own
++	 * illuminator gate.
++	 *
++	 * The illuminator is the PM8550 flash, which this tree never enables, and
++	 * there is no link to a flash LED. Never drive it as a continuous torch.
++	 *
++	 * The master clock is not described by any SL7 resource: MCLK0 (gpio96)
++	 * at 19.2 MHz.
++	 */
++	camera@10 {
++		compatible = "omarchy-sl7,vd55g0-ir";
++		reg = <0x10>;
++
++		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
++		pinctrl-0 = <&cam_ir_reset_n>, <&cam_ir_mclk0>;
++		pinctrl-names = "default";
++
++		clocks = <&camcc CAM_CC_MCLK0_CLK>;
++		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
++		assigned-clock-rates = <19200000>;
++
++		orientation = <0>; /* front facing */
++
++		/* The camera indicator lights while this sensor streams */
++		leds = <&{/leds/led-camera-indicator}>;
++		led-names = "privacy";
++
++		/* Sensor GPIO 1 is the strobe output (Windows writes 0x0468 = 0x02) */
++		omarchy-sl7,strobe-gpio = <1>;
++
++		vcore-supply = <&vreg_l2m_1p2>;
++		vddio-supply = <&vreg_l4m_1p8>;
++		vana-supply = <&vreg_l6m_1p8>;
++
++		port {
++			vd55g0_ep: endpoint {
++				data-lanes = <1>;
++				link-frequencies = /bits/ 64 <378000000>;
++				remote-endpoint = <&csiphy0_ep>;
++			};
++		};
++	};
++};
++
+ &cci1 {
+ 	status = "okay";
+ };
+@@ -232,6 +339,21 @@
+ };
+
+ &tlmm {
++	/* IR camera: reset on gpio109 (its alternate function is cci_timer0, keep it gpio) */
++	cam_ir_reset_n: cam-ir-reset-n-state {
++		pins = "gpio109";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_ir_mclk0: cam-ir-mclk0-state {
++		pins = "gpio96";
++		function = "cam_mclk";
++		drive-strength = <16>;
++		bias-disable;
++	};
++
+ 	cam_rgb_default: cam-rgb-default-state {
+ 		mclk-pins {
+ 			pins = "gpio100";

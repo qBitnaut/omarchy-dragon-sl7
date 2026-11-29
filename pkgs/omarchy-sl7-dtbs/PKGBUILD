@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Maintainer: qBitnaut <19711592+qBitnaut@users.noreply.github.com>
+#
+# Surface Laptop 7 device trees for Omarchy's own kernel (linux-omarchy).
+# Not installed by anything: no package depends on it, and installing it
+# replaces linux-sl7 (conflicts). See README.md before you do.
+#
+# Built the way Omarchy's linux-omarchy-dtbs is: from the device tree sources
+# that linux-omarchy-headers ships, with the headers' dtc, after Omarchy's own
+# patches for the Surface Laptop 7 (fetched from a pinned omarchy-pkgs commit,
+# checked by b2sum) and ours on top. Only the two Surface Laptop 7 trees are
+# built. Two sets of them are installed, always:
+#   /boot/dtbs/linux-omarchy/qcom/       the default trees, in the directory
+#                                        Omarchy's UKI device tree list reads
+#   /boot/dtbs/omarchy-sl7-camera/qcom/  the camera-modules variant (sl7-0004,
+#                                        marker <version>+camera-dkms), same
+#                                        file names
+# Nothing reads the second directory until something points Omarchy's writer
+# at it (OMARCHY_QUALCOMM_DTB_DIR), so it is inert. It must never be named
+# linux-omarchy*: the writer's fallback glob would pick it.
+
+pkgname=omarchy-sl7-dtbs
+_kernel=linux-omarchy
+# The oldest kernel with every driver these trees name; Omarchy's own value.
+_kernel_min=7.3.6-4
+# omarchy-pkgs master commit whose linux-omarchy-dtbs patches are used, and
+# that package's pkgrel. Our version is <that pkgrel>.<our revision>, so a
+# `pacman -Q linux-omarchy-dtbs` that resolves our provides still compares
+# against Omarchy's migration thresholds (such as 7.3-77) the way theirs does.
+_omarchy_pkgs=53c41949a3b6e049ebb34522cdad411eaacfd264
+_omarchy_rel=83
+_omarchy_raw="https://raw.githubusercontent.com/omacom/omarchy-pkgs/$_omarchy_pkgs/pkgbuilds/linux-omarchy-dtbs"
+pkgver=7.3
+pkgrel=83.1
+pkgdesc="Device trees for the Microsoft Surface Laptop 7 on $_kernel"
+url='https://github.com/qBitnaut/omarchy-dragon-sl7'
+arch=(aarch64)
+license=(GPL-2.0-only)
+makedepends=("$_kernel-headers")
+# It is the Snapdragon laptop device tree package of the kernel it is built
+# for. linux-sl7 conflicts because one /etc/kernel/uki.conf feeds every
+# kernel's UKI, and no tree serves both kernels (linux-sl7 carries its own
+# QSPI binding).
+provides=("linux-omarchy-dtbs=$pkgver-$_omarchy_rel")
+conflicts=(linux-omarchy-dtbs linux-sl7)
+
+# Directory (under /boot/dtbs) of the camera-modules variant: enables the IR
+# camera and the 12 MHz front camera clock (sl7-0004), so it needs the
+# omarchy-sl7-camera-dkms modules. See README.md.
+_variant=omarchy-sl7-camera
+
+source=(
+  "$_omarchy_raw/0001-arm64-dts-qcom-romulus15-add-the-QSPI-touchpad.patch"
+  "$_omarchy_raw/0007-arm64-dts-qcom-romulus-let-Wi-Fi-ignore-its-rfkill-p.patch"
+  "$_omarchy_raw/0029-arm64-dts-qcom-romulus15-add-the-QSPI-touchscreen.patch"
+  "$_omarchy_raw/0030-arm64-dts-qcom-romulus15-enable-the-Iris-video-codec.patch"
+  "$_omarchy_raw/0031-arm64-dts-qcom-romulus15-add-the-front-camera.patch"
+  "$_omarchy_raw/0063-arm64-dts-qcom-romulus13-add-the-QSPI-touchpad.patch"
+  "$_omarchy_raw/0064-arm64-dts-qcom-romulus13-add-the-QSPI-touchscreen.patch"
+  "$_omarchy_raw/0065-arm64-dts-qcom-romulus13-enable-the-Iris-video-codec.patch"
+  "$_omarchy_raw/0066-arm64-dts-qcom-romulus13-add-the-front-camera.patch"
+  "$_omarchy_raw/0067-arm64-dts-qcom-romulus13-power-the-DMICs-from-vdd-micb.patch"
+  "$_omarchy_raw/0068-arm64-dts-qcom-romulus-enable-PCIe3-on-the-15-only.patch"
+  "$_omarchy_raw/0069-arm64-dts-qcom-romulus-keep-the-charge-limit-across-reboots.patch"
+  "$_omarchy_raw/0071-arm64-dts-qcom-hamoa-fixed-GIC-LPI-tables.patch"
+  sl7-0001-romulus-mark-the-tree-as-omarchy-sl7-dtbs.patch
+  sl7-0002-romulus-add-the-pld-power-telemetry-node.patch
+  sl7-0003-romulus13-describe-the-ir-camera-dormant.patch
+  sl7-0004-romulus13-enable-the-sl7-camera-modules.patch
+)
+b2sums=('3958fea31ee1141c79ccb01ef8dea9402c9dbc44876698dab92679a017208ac620da1da35b39d7254ab667804e44130c060a924eecb04f97da8e74df08ae2a08'
+        'b2d982e910598109c4d51a6de8b5ddd14b30a03100a0fb63742b9b8f8c778788433e48b916afc9bc65189e82e8326869cc0f95de4d584a21b732cf2f248b1820'
+        'c437032ab11300758857868065c4e3e5f9d217f5caaf40e09aaf818be7d9704d0b18e00b17697975464081a6be2a95b425847891b06535f304b82dfa80402a52'
+        'ecd1a5adb0bbeea108ea8c2341fca51ab3f2f2ab793602dd3ab1a6b9f7a83fb9aa59c105f09ddb34c8327998b094e2928448a5f8681d78595ef4d872500101db'
+        'ed95bc4334563a3a657d23883177d1bf8930555e513fd9b6b08327736b709f113a333c360e7172de42492efcb250aeb18ec3aaa8524e5d667500f048ab447a9b'
+        '6391052d257a680c9099bb4551b018124e55cc6decc32507e326fbe1b6b326bc5379b489fcd3cb5cfc1b8a4c69d04273bf064b4abcfa705a70ba5070045cd108'
+        '53ec3ea3c8898263200902df7b48a5c8d804d43257ee54948ef674dcc554b6c1dfbd223819ae856944bf5794b3d4e0ae964fb83bcc75dbe01cd254fd8022562a'
+        'a877d73dee3a717ecbf3fa752d55b391a406371119c584adac745b22facb847d03ea62ef0c3e5fac20c93d5bbb7a3f47ab491197eea164f14f2f1e06c199d38f'
+        '0b6bec77a42f3db3172ccb0a7789f5eb9367724fdde06b8e74339485e92977234c224ff7246d97996a16d095578893660762f7bc45256414a45f95cf5c136b4d'
+        '849a41a2b1f2b15890ff2d64c5dedc23e2ab848d91b4d348c5e9f74bd35fd8ca3c6aaaf5845aecc31bbc6b769bacd748bdb9ba2c3d48976460e8b8df6188c8de'
+        'fee36f62294510aa99c1819b5da6db08386df18034d4b026e25d9ce40451e8e1dc75b951047bd5fb15974234a1c8aaff31c81815910e34ddc016ed4f3d3bb7f2'
+        '6fbb526c5ba169666d5e37a63f6339295e0ac8827f4bf52c14ee55a806ee162a3e127e03e870beaf7589944001eedaad0c4c36c550cc7a059f486f38156f75a4'
+        'a7db6b44550f0e8668b33535e99868a0755994b537706f2a2b68d4b2e0b5d9d12ec8d83fd7102f33503849d7da1128b8114056b180e2e32d2c1bf132477dff4a'
+        '8e200e1e12540446ab49e013c3765efe031cde85968dab468feab3e64114a5b6ce0a175e831293711a7c1bcb45481e42142211dd0bca6c8f552a7f7c26e22a16'
+        'bbddaae3662cdcf76352d28d528c0ee62f5ec70ba3f0554bbe6a113102639aad975b1ee39baea35edbeb706eadb0bdf3b5173019fb2e6fb7687e5b4df81ac950'
+        '8e70a15a8ef6173a10d6f3ea2e8f9d01bee47db1af0adae0c0f5697344cbc2ced618fb242e2ee6fee0680c66dfcee3fc7819472c792aa5c9349ac9c65409292c'
+        'd32f1394fc88bffb876341abd52eef151677685652716b5c5a7fe794556f8880a9655934fe7a450ef56fd3d843d695a2243ad15243ab6779fae478aa77d46dfa')
+
+# A copy of the headers' tree sources, with the patches applied. A patch of
+# Omarchy's that the kernel's sources already hold is skipped (the kernel took
+# it); one that neither applies nor is there stops the build.
+prepare() {
+  local build=/usr/src/$_kernel
+  [[ -d $build/arch/arm64/boot/dts/qcom ]] || {
+    echo "$_kernel-headers ships no device tree sources" >&2
+    return 1
+  }
+
+  # tree: sl7-0001..0003. tree-camera: sl7-0001..0004, marked +camera-dkms.
+  _prepare_tree "$build" tree 0
+  _prepare_tree "$build" tree-camera 1
+}
+
+# _prepare_tree <headers dir> <tree dir> <0|1: with sl7-0004>
+_prepare_tree() {
+  local build=$1 tree=$2 camera=$3
+
+  rm -rf "$tree"
+  mkdir -p "$tree/arch/arm64/boot" "$tree/include" "$tree/scripts/dtc"
+  # The sources with their links resolved (dt-bindings/input links into
+  # include/uapi), and include-prefixes' links, which point into the copy.
+  cp -rL "$build/arch/arm64/boot/dts" "$tree/arch/arm64/boot/"
+  cp -rL "$build/include/dt-bindings" "$tree/include/"
+  cp -a "$build/scripts/dtc/include-prefixes" "$tree/scripts/dtc/"
+
+  local src
+  for src in "${source[@]}"; do
+    src=${src##*/}
+    [[ $src == *.patch ]] || continue
+    if [[ $src == sl7-* ]]; then
+      [[ $src == sl7-0004-* && $camera != 1 ]] && continue
+      echo "Applying $src to $tree..."
+      patch -d "$tree" -Np1 --fuzz=0 < "$src"
+    else
+      if patch -d "$tree" -Rp1 --fuzz=0 --dry-run -sf < "$src" > /dev/null 2>&1; then
+        echo "::warning file=pkgs/$pkgname/PKGBUILD,title=Patch already in the kernel::Skipping $src: the kernel's sources have it. Remove it from this recipe."
+        continue
+      fi
+      echo "Applying $src to $tree..."
+      patch -d "$tree" -Np1 --fuzz=0 < "$src"
+    fi
+  done
+
+  # sl7-0001 names this build in the tree.
+  local version=$pkgver-$pkgrel
+  [[ $camera == 1 ]] && version+="+camera-dkms"
+  sed -i "s|@SL7_DTBS_VERSION@|$version|" \
+    "$tree/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi"
+  if grep -rq '@SL7_DTBS_VERSION@' "$tree/arch/arm64/boot/dts/qcom"; then
+    echo "$tree still holds the version placeholder" >&2
+    return 1
+  fi
+}
+
+# As Kbuild builds a tree, with the headers' dtc. Every tree gets the symbols
+# an overlay needs (-@), as in linux-omarchy-dtbs.
+build() {
+  local prefixes=scripts/dtc/include-prefixes dts out model tree
+  rm -rf dtbs
+  for tree in tree tree-camera; do
+    mkdir -p "dtbs/$tree"
+    for model in romulus13 romulus15; do
+      dts=arch/arm64/boot/dts/qcom/x1e80100-microsoft-$model.dts
+      out=$PWD/dtbs/$tree/x1e80100-microsoft-$model
+      (
+        cd "$tree"
+        gcc -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+          -I "$prefixes" -o "$out.pre.dts" "$dts"
+        "/usr/src/$_kernel/scripts/dtc/dtc" -q -@ -O dtb -b 0 \
+          -i "${dts%/*}" -i "$prefixes" -o "$out.dtb" "$out.pre.dts"
+        rm "$out.pre.dts"
+      )
+    done
+  done
+}
+
+package() {
+  # The kernel whose sources the trees were built from, where pacman -Qi and
+  # the repository show it.
+  local built_from
+  built_from=$(pacman -Q "$_kernel-headers") || return
+  pkgdesc+=" (built from ${built_from/ / })"
+
+  # A tree can need a driver change from the kernel it was built from, so it
+  # never installs next to an older kernel. A newer kernel runs these trees.
+  # The trees go into a UKI one PE section each, more than Arch Linux ARM's
+  # systemd stub has header room for, so the stub that holds them all comes
+  # in the same transaction.
+  local needs=${built_from#* }
+  (( $(vercmp "$needs" "$_kernel_min") >= 0 )) || needs=$_kernel_min
+  depends=("$_kernel>=$needs" 'systemd-stub-omarchy')
+
+  # Under the kernel's name, where Omarchy's UKI device tree list looks first.
+  install -Dm644 -t "$pkgdir/boot/dtbs/$_kernel/qcom" dtbs/tree/*.dtb
+  # The camera-modules variant, same file names, where nothing reads it.
+  install -Dm644 -t "$pkgdir/boot/dtbs/$_variant/qcom" dtbs/tree-camera/*.dtb
+
+  # /boot is the ESP, whose mount gives every directory mode 700 (dmask=0077).
+  # The same mode here, or pacman warns that each one differs on every upgrade.
+  find "$pkgdir/boot" -type d -exec chmod 700 {} +
+}
+
+# vim:set ts=8 sts=2 sw=2 et:
