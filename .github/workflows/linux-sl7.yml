@@ -1,23 +1,30 @@
 name: linux-sl7
 
+# Branch pushes run fast-check only. On main the full build runs only for a
+# pkgver-pkgrel whose package is not yet on the repo-aarch64 release.
+# Test a branch build: gh workflow run linux-sl7.yml --ref <branch> -f full=true
+# Use [skip ci] only on single-purpose PRs.
+
 on:
   push:
     paths:
       - 'pkgs/linux-sl7/**'
+      - '!pkgs/linux-sl7/**/*.md'
       - '.github/workflows/linux-sl7.yml'
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full makepkg build (always on for push)
+        description: Run the full makepkg build. On main only for a pkgver-pkgrel not yet on the release.
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: linux-sl7-${{ github.ref }}
-  cancel-in-progress: true
+  # A later main push must never cancel a kernel build in flight.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   # Arch Linux ARM build environment (omacom/omarchy-pkg-builder, aarch64),
@@ -62,10 +69,64 @@ jobs:
           SL7_COMPILE: '1'
         run: pkgs/linux-sl7/scripts/fast-check.sh "$PWD/work/fc"
 
+  decide:
+    name: Decide whether to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: pkgs/linux-sl7/PKGBUILD
+          sparse-checkout-cone-mode: false
+
+      - name: Compare pkgver-pkgrel with the release
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          FULL: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+          pkgver=$(sed -n 's/^pkgver=//p' pkgs/linux-sl7/PKGBUILD)
+          pkgrel=$(sed -n 's/^pkgrel=//p' pkgs/linux-sl7/PKGBUILD)
+          [[ $pkgver =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "bad pkgver: $pkgver"; exit 1; }
+          [[ $pkgrel =~ ^[0-9]+$ ]] || { echo "bad pkgrel: $pkgrel"; exit 1; }
+          version="$pkgver-$pkgrel"
+          asset="linux-sl7-$version-aarch64.pkg.tar.zst"
+
+          # A failed listing fails the job; never guess.
+          assets=$(gh release view repo-aarch64 -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qxF "$asset" <<<"$assets"; then published=true; else published=false; fi
+
+          build=false
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+            if [ "$published" = true ]; then build=false; else build=true; fi
+            summary="main push: linux-sl7 $version published=$published, build=$build"
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$FULL" = true ] && [ "$REF" = refs/heads/main ] && [ "$published" = true ]; then
+              echo "linux-sl7 $version is already on repo-aarch64; bump pkgrel"
+              exit 1
+            fi
+            build=$FULL
+            summary="dispatch on $REF: linux-sl7 $version published=$published, build=$build"
+          else
+            if [ "$published" = true ]; then would="does not build"; else would="builds"; fi
+            summary="branch push: no build; on main $version published=$published, so main $would"
+          fi
+          echo "$summary"
+          echo "$summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   full-build:
     name: makepkg in Arch Linux ARM
-    needs: fast-check
-    if: github.event_name == 'push' || inputs.full
+    needs: [fast-check, decide]
+    if: needs.decide.outputs.build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
