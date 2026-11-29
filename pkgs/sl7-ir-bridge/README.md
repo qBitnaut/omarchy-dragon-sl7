@@ -191,6 +191,62 @@ nor clears `led_mode` (the stage C test tool of omarchy-surface-sl7 uses it so i
 The emitter is lit only while the bridge streams, which is only while a consumer is reading, for
 at most 10 s per session.
 
+### Bound-driver gate (fails closed)
+
+The timing above is held by the driver, so the bridge only lights the emitter behind a driver
+that does. In `session_start()`, before anything is armed or streamed, `ir_emitter_gate()`
+requires (all through sysfs, `ir_trust.c`):
+
+- the sensor subdev node's `device/driver` is the i2c driver `vd55g` (`/sys/bus/i2c/drivers/vd55g`:
+  a stock `vd55g0`/`vd55g1`, or a driver on another bus, fails);
+- that driver's `module` link is the module `vd55g`;
+- `/sys/module/vd55g/parameters/omarchy_sl7_ir_safety` exists, is an integer and is at least 1
+  (the safety revision of `omarchy-sl7-camera-dkms`; a missing, unreadable or malformed file fails).
+
+If the check fails the session is refused: `led_mode` is never touched, the journal says
+`IR sensor ...: <reason>; emitter not armed, IR session refused`, and
+`/run/sl7-ir-bridge/untrusted-driver` holds `since=` and `reason=` (`sl7-doctor` warns on it; the
+file is removed when a session passes the gate and when the bridge starts). Face unlock then
+falls back to the password, as with any IR failure. The refusal is retried with the usual back-off.
+
+**linux-sl7 is the one explicit exception.** Its own `vd55g` has the timing caps (patch 0098)
+but not the revision parameter, and the bridge has always run on it as is. The gate recognises it
+by `/usr/lib/modules/<uname -r>/pkgbase` containing exactly `linux-sl7` (the same file
+`sl7-doctor` uses for "running kernel is linux-sl7"). A missing or different `pkgbase` means the
+gate applies. On linux-sl7 the driver is not checked and behaviour is as before.
+
+The gate does not cover only the line that writes `led_mode`. Whatever happens after it also
+fails closed, on every kernel including linux-sl7:
+
+- the sensor node not opening refuses the session (a flash latched by an earlier tool could
+  otherwise stream while the log says "unlit");
+- every path that runs unlit (settings not applied, timing read back wrong, no `vblank`
+  control, `IR_EMITTER=off`) writes `led_mode=none` and checks it, including the read-back; if
+  that cannot be confirmed the session is refused and the error is logged;
+- while `/run/sl7-ir-bridge.hands-off` is fresh the bridge still leaves `led_mode` alone, but
+  the gate has already run, so a non-linux-sl7 kernel needs the trusted driver even then.
+
+`make check` runs `test_trust.c`, which builds fixture sysfs and modules trees in a temporary
+directory (trusted, revision 0, malformed or missing parameter, `vd55g0`, wrong module, no
+module link, another bus, unbound, dangling link, and the `pkgbase` cases for linux-sl7).
+
+Laptop validation (linux-sl7 must behave exactly as before). One command at a time; the first
+four only read:
+
+1. `cat /usr/lib/modules/$(uname -r)/pkgbase` prints `linux-sl7`.
+2. `readlink /sys/class/video4linux/v4l-subdevN/device/driver` (N: the sensor subdev, found as
+   in step 2 of the node access validation below) prints a path ending `.../bus/i2c/drivers/vd55g`.
+3. `ls /sys/module/vd55g/parameters/` (linux-sl7: no `omarchy_sl7_ir_safety`, which is expected
+   there; with the camera DKMS: it is there and `cat` prints 1).
+4. `ls /run/sl7-ir-bridge/` shows no `untrusted-driver`.
+5. Update the package, `sudo systemctl restart sl7-ir-bridge`, then
+   `journalctl -u sl7-ir-bridge -b -n 30`: no `IR session refused`, then a face unlock and a
+   `v4l2-ctl` read of the IR loopback as in "IR sensor node access" below show `emitter ON` as
+   before.
+6. On a non-linux-sl7 kernel whose `vd55g` lacks the revision (an old DKMS build) expect the
+   `IR session refused` line and the state file instead of `emitter ON`. The state file clears
+   itself on the next session that passes the gate.
+
 ## IR sensor node access
 
 The sensor's controls arm the emitter, so `72-sl7-ir-bridge-sensor.rules` makes the `vd55g`
@@ -205,8 +261,8 @@ without a `vd55g` driver (no node, no match).
 Failure mode: a process that is not root can no longer open the sensor, so it cannot set
 `led_mode` or stream it. Face unlock, sudo and the front camera do not use that node. If the
 bridge somehow could not light the sensor, face unlock gets no usable frames and falls back to
-the password. (Reading the bridge code, a failure to open the node is not handled as "unlit";
-the bridge is root, so it is not expected, and the validation below checks it.)
+the password. A failure to open the node refuses the session (see the bound-driver gate above);
+the bridge is root, so it is not expected, and the validation below checks it.
 
 `make check` runs `test_udev_rules.sh`, which evaluates the rule's match keys against fixture
 devices (a `vd55g0` subdev matches; `ov02c10`, CAMSS entities, video and media nodes, the

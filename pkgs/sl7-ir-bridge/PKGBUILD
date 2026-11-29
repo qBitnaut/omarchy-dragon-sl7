@@ -12,7 +12,7 @@
 
 pkgname=sl7-ir-bridge
 pkgver=0.1.0
-pkgrel=9
+pkgrel=10
 pkgdesc='On-demand bridge from the Surface Laptop 7 IR camera to a v4l2loopback device (GREY 644x604) for face unlock'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -35,7 +35,10 @@ source=('Makefile'
 	'ir_selftest.h'
 	'ir_repack.c'
 	'ir_repack.h'
+	'ir_trust.c'
+	'ir_trust.h'
 	'test_repack.c'
+	'test_trust.c'
 	'sl7-ir-bridge.service'
 	'71-sl7-ir-bridge.rules'
 	'72-sl7-ir-bridge-sensor.rules'
@@ -47,7 +50,7 @@ source=('Makefile'
 	'LICENSE')
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
 	'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-	'SKIP' 'SKIP')
+	'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
 	make
