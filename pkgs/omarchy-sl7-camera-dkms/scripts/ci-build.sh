@@ -124,7 +124,7 @@ for m in vd55g ov02c10; do
     path=$(modinfo -k "$kver" -n "$m")
     echo "$m -> $path"
     case $path in
-        /usr/lib/modules/"$kver"/updates/dkms/*) ;;
+        */lib/modules/"$kver"/updates/dkms/*) ;; # /lib is a link to /usr/lib
         *)
             echo "$m does not resolve under updates/dkms: $path" >&2
             exit 1
