@@ -1,0 +1,38 @@
+vd55g, ov02c10: carry the package version as MODULE_INFO
+
+modinfo -F omarchy_sl7_camera names the omarchy-sl7-camera-dkms build a
+module came from. The boot hook and sl7-doctor use it to tell these
+modules from the stock ones. The Makefile passes OMARCHY_SL7_CAMERA_VERSION.
+
+--- a/drivers/media/i2c/ov02c10.c
++++ b/drivers/media/i2c/ov02c10.c
+@@ -1049,3 +1049,13 @@
+ MODULE_AUTHOR("Hans de Goede <hansg@kernel.org>");
+ MODULE_DESCRIPTION("OmniVision OV02C10 sensor driver");
+ MODULE_LICENSE("GPL");
++
++/*
++ * omarchy-sl7-camera: names the package build, so that the boot hook and
++ * sl7-doctor can tell this module from a stock one (modinfo -F
++ * omarchy_sl7_camera). The Makefile passes the version.
++ */
++#ifndef OMARCHY_SL7_CAMERA_VERSION
++#define OMARCHY_SL7_CAMERA_VERSION "unknown"
++#endif
++MODULE_INFO(omarchy_sl7_camera, OMARCHY_SL7_CAMERA_VERSION);
+--- a/drivers/media/i2c/vd55g.c
++++ b/drivers/media/i2c/vd55g.c
+@@ -2519,3 +2519,13 @@
+ MODULE_FIRMWARE("vd55g0-cut2.bin");
+ MODULE_FIRMWARE("vd55g1.bin");
+ MODULE_LICENSE("GPL");
++
++/*
++ * omarchy-sl7-camera: names the package build, so that the boot hook and
++ * sl7-doctor can tell this module from a stock one (modinfo -F
++ * omarchy_sl7_camera). The Makefile passes the version.
++ */
++#ifndef OMARCHY_SL7_CAMERA_VERSION
++#define OMARCHY_SL7_CAMERA_VERSION "unknown"
++#endif
++MODULE_INFO(omarchy_sl7_camera, OMARCHY_SL7_CAMERA_VERSION);

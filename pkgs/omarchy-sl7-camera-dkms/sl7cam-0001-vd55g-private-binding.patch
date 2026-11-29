@@ -1,0 +1,172 @@
+vd55g: bind only omarchy-sl7,vd55g0-ir, strobe GPIO from omarchy-sl7,strobe-gpio
+
+Omarchy's kernel has its own vd55g0 and vd55g1 drivers, and its device
+trees describe sensors with the ST compatibles and the ST 'st,leds'
+strobe property. This module must never be reachable from such a tree, so:
+
+ - the only of_match entry is the private compatible
+   omarchy-sl7,vd55g0-ir (VD55G0 chip info). The ST compatibles and the
+   ACPI id are gone, so no alias of this module names one;
+ - the strobe output comes from the private property
+   omarchy-sl7,strobe-gpio, one sensor GPIO number. 'st,leds' is not read;
+ - the strobe stays behind the illuminator module parameter and the
+   exposure and frame length limits of the Windows timing patch.
+
+Without the property no GPIO is a strobe output and the led_mode control
+is not created.
+
+--- a/drivers/media/i2c/vd55g.c
++++ b/drivers/media/i2c/vd55g.c
+@@ -2134,43 +2134,17 @@
+ 	return ret;
+ }
+
+-static int vd55g_parse_dt_gpios_array(struct vd55g *sensor, char *prop_name,
+-				      u32 *array, int *nb)
+-{
+-	unsigned int i;
+-	int ret;
+-
+-	*nb = device_property_count_u32(sensor->dev, prop_name);
+-	if (*nb == -EINVAL) {
+-		/* Property not found */
+-		*nb = 0;
+-		return 0;
+-	}
+-
+-	ret = device_property_read_u32_array(sensor->dev, prop_name, array,
+-					     *nb);
+-	if (ret) {
+-		dev_err(sensor->dev, "Failed to read %s prop\n", prop_name);
+-		return ret;
+-	}
+-	for (i = 0; i < *nb; i++) {
+-		if (array[i] >= VD55G_NB_GPIOS) {
+-			dev_err(sensor->dev, "Invalid GPIO number %d\n",
+-				array[i]);
+-			return -EINVAL;
+-		}
+-	}
+-
+-	return 0;
+-}
+-
+ /*
+- * SL7 local: the infrared illuminator strobe is opt-in. The DT of the Surface
+- * Laptop 7 carries 'st,leds = <1>' (sensor GPIO 1 is the strobe output), but
+- * the driver honours it only with illuminator=1, which the omarchy-surface-sl7
+- * modprobe rule sets on the "linux-sl7 (IR test)" boot entry alone. Without it
+- * the property is ignored: no GPIO is a strobe output and the flash LED mode
+- * control is not created, exactly as without the property (patch 0041).
++ * omarchy-sl7-camera: the infrared illuminator strobe is opt-in and comes from
++ * the private property 'omarchy-sl7,strobe-gpio' alone (the number of the
++ * sensor GPIO that is the strobe output; 1 on the Surface Laptop 7). The ST
++ * property 'st,leds' is never read: this module binds only the private
++ * compatible, and a device tree that carries the ST property for another
++ * driver must not be able to turn an illuminator on through this one.
++ *
++ * With illuminator=0, or without the property, no GPIO is a strobe output and
++ * the flash LED mode control is not created, so nothing can drive an
++ * illuminator by accident.
+  *
+  * The GPIO configuration is latched at stream start (vd55g_update_gpios() in
+  * vd55g_enable_streams()), so set the led_mode control before the stream is
+@@ -2180,12 +2154,11 @@
+ static bool illuminator = true;
+ module_param(illuminator, bool, 0444);
+ MODULE_PARM_DESC(illuminator,
+-		 "SL7 local: honour the st,leds strobe GPIO and expose the led_mode control (default on; exposure and frame length are held to Windows' values while the strobe is on; illuminator=0 disables it)");
++		 "SL7 local: honour omarchy-sl7,strobe-gpio and expose the led_mode control (default on; exposure and frame length are held to Windows' values while the strobe is on; illuminator=0 disables it)");
+
+ static int vd55g_parse_dt_gpios(struct vd55g *sensor)
+ {
+-	u32 led_gpios[VD55G_NB_GPIOS];
+-	int nb_gpios_leds;
++	u32 strobe_gpio;
+ 	unsigned int i;
+ 	int ret;
+
+@@ -2194,32 +2167,31 @@
+ 		sensor->gpios[i] = VD55G_GPIO_MODE_IN;
+ 	sensor->ext_leds_mask = 0;
+
+-	/* Take into account optional 'st,leds' output for GPIOs */
+-	ret = vd55g_parse_dt_gpios_array(sensor, "st,leds", led_gpios,
+-					 &nb_gpios_leds);
+-	if (ret)
+-		return ret;
++	if (!device_property_present(sensor->dev, "omarchy-sl7,strobe-gpio"))
++		return 0;
+
+-	if (nb_gpios_leds && !illuminator) {
+-		dev_info(sensor->dev,
+-			 "st,leds ignored: illuminator=0\n");
+-		nb_gpios_leds = 0;
+-	} else if (nb_gpios_leds) {
+-		dev_warn(sensor->dev,
+-			 "illuminator=1: strobe GPIO output and led_mode control enabled\n");
++	ret = device_property_read_u32(sensor->dev, "omarchy-sl7,strobe-gpio",
++				       &strobe_gpio);
++	if (ret) {
++		dev_err(sensor->dev,
++			"Failed to read omarchy-sl7,strobe-gpio: %d\n", ret);
++		return ret;
++	}
++	if (strobe_gpio >= VD55G_NB_GPIOS) {
++		dev_err(sensor->dev, "Invalid GPIO number %u\n", strobe_gpio);
++		return -EINVAL;
+ 	}
+
+-	for (i = 0; i < nb_gpios_leds; i++) {
+-		sensor->gpios[led_gpios[i]] = VD55G_GPIO_MODE_STROBE;
+-		set_bit(led_gpios[i], &sensor->ext_leds_mask);
++	if (!illuminator) {
++		dev_info(sensor->dev,
++			 "omarchy-sl7,strobe-gpio ignored: illuminator=0\n");
++		return 0;
+ 	}
+
+-	/*
+-	 * Without an 'st,leds' property no GPIO is a strobe output and the
+-	 * flash LED control is not created, so nothing can drive an
+-	 * illuminator by accident. The generic driver used to default to
+-	 * GPIO 1.
+-	 */
++	dev_warn(sensor->dev,
++		 "illuminator=1: strobe GPIO output and led_mode control enabled\n");
++	sensor->gpios[strobe_gpio] = VD55G_GPIO_MODE_STROBE;
++	set_bit(strobe_gpio, &sensor->ext_leds_mask);
+
+ 	return 0;
+ }
+@@ -2512,16 +2484,13 @@
+ 	pm_runtime_dont_use_autosuspend(&client->dev);
+ }
+
+-static const struct acpi_device_id vd55g_acpi_match[] = {
+-	{ "SMO55F0", (kernel_ulong_t)&vd55g0_chip_info },
+-	{ /* sentinel */ }
+-};
+-MODULE_DEVICE_TABLE(acpi, vd55g_acpi_match);
+-
++/*
++ * Only the private compatible binds: no ST compatible and no ACPI id, so the
++ * stock vd55g0 and vd55g1 drivers and this one never compete for a node, and
++ * a stock device tree never reaches this module's strobe code.
++ */
+ static const struct of_device_id vd55g_dt_ids[] = {
+-	{ .compatible = "st,vd55g0", .data = &vd55g0_chip_info },
+-	{ .compatible = "st,vd55g1", .data = &vd55g1_chip_info },
+-	{ .compatible = "st,vd65g4", .data = &vd65g4_chip_info },
++	{ .compatible = "omarchy-sl7,vd55g0-ir", .data = &vd55g0_chip_info },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, vd55g_dt_ids);
+@@ -2533,7 +2502,6 @@
+ static struct i2c_driver vd55g_i2c_driver = {
+ 	.driver = {
+ 		.name  = "vd55g",
+-		.acpi_match_table = vd55g_acpi_match,
+ 		.of_match_table = vd55g_dt_ids,
+ 		.pm = &vd55g_pm_ops,
+ 		},

@@ -1,0 +1,56 @@
+omarchy-sl7-camera-dkms: where the sources come from
+
+vd55g.c, vd55g-fw.h (snapshot, unchanged by this package)
+  The vd55g driver as linux-sl7 7.2.15 carries it. Made by taking the new-file
+  parts of two patches of pkgs/linux-sl7/patches, then applying the others
+  in order at --fuzz=0:
+
+    0038  vd55g-fw.h (the new file only; its vd55g1.c hunk is superseded by 0040)
+    0040  vd55g.c (the new file only: the generic driver with VD55G0 support;
+          its Kconfig, Makefile, MAINTAINERS and vd55g1.c removal do not apply
+          to an out-of-tree module)
+    0041  keep the strobe GPIO off unless st,leds
+    0042  HACK mclk_index and mclk_hz module parameters (kept, inert at the
+          defaults; decision D-D)
+    0094  illuminator module parameter
+    0098  Windows IR strobe timing limits, illuminator on by default
+    0101  privacy LED through v4l2_async_register_subdev_sensor
+
+  sha256 of the patches (first 16 hex digits):
+    889e31a80e8388ab  0038-media-i2c-vd55g-move-patch-array-to-a-separate-firmw.patch
+    c4a82af6ee35e441  0040-media-i2c-st-vd55g-Add-generic-driver-and-VD55G0-sup.patch
+    7cf4a1c93b6d3337  0041-media-i2c-st-vd55g-Keep-the-strobe-GPIO-off-unless-s.patch
+    56baaf90161dc9c4  0042-HACK-media-i2c-st-vd55g-mclk_index-and-mclk_hz-modul.patch
+    dab517a0bdffc7eb  0094-SL7-media-i2c-vd55g-Honour-st-leds-only-with-illuminator-1.patch
+    b6d9fbe4d2b8ff17  0098-SL7-media-i2c-vd55g-Windows-IR-strobe-timing-and-illuminator-on-by-default.patch
+    6098459b96ea7b6c  0101-SL7-local-media-i2c-vd55g-Look-up-the-privacy-LED.patch
+
+  sha256 of the snapshot (first 16 hex digits):
+    d5806777a6e8bb53  vd55g.c
+    775a428cc51c0b19  vd55g-fw.h
+
+  The driver was written and last run against linux 7.2. Whether it builds
+  against 7.3 is what the CI compile of this package answers.
+
+Patches that change the snapshot at package build time (applied by prepare())
+
+  sl7cam-0001  private binding: only omarchy-sl7,vd55g0-ir, strobe GPIO from
+               omarchy-sl7,strobe-gpio, never st,leds
+  sl7cam-0002  MODULE_INFO(omarchy_sl7_camera, <version>) in both modules
+
+ov02c10.c (fetched at package build time, pinned by b2sum in the PKGBUILD)
+
+  1. drivers/media/i2c/ov02c10.c at v7.3.6 (the kernel Omarchy builds).
+  2. Omarchy's 2935-media-i2c-ov02c10-Narrow-chip-id-check-down-to-match.patch
+     from omacom/omarchy-pkgs at the commit pinned in the PKGBUILD. It is the
+     only patch of Omarchy's that touches this file.
+  3. 0099-media-i2c-ov02c10-Support-a-12-MHz-external-clock.patch: the patch
+     of linux-sl7 (sha256 7329de7b45e8fed8 there), rebased. Its first hunk's
+     context line follows 2935 (the chip id is CCI_REG24 after it, CCI_REG16
+     before). The other six hunks are unchanged.
+  4. sl7cam-0002 (the marker).
+
+vd55g0 firmware
+
+  petm5/vd55g-firmware at e519457ec5e379a791a6a28e8dbda03499c75bb7, the same
+  pin as linux-sl7. LICENSE.vd55g-firmware is linux-sl7's copy.
