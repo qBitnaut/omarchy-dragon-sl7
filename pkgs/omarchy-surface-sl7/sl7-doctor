@@ -28,11 +28,12 @@ kernel=$(uname -r)
 # Device-tree provenance. The SL7 needs our romulus trees (touch, IR camera),
 # not the stock Omarchy ones. On linux-sl7 the kernel carries them. On any other
 # kernel the running tree must carry the marker property that omarchy-sl7-dtbs
-# adds to the root node (named after the package version). Ownership of the
-# uki.conf trees is advisory (WARN only) and is not checked on linux-sl7, whose
-# trees update-uki-dtbs copies into /boot/dtbs/qcom (not owned by any package).
+# adds to the root node (omarchy-sl7,dtbs-version, the package version).
+# Ownership of the uki.conf trees is advisory (WARN only) and is not checked on
+# linux-sl7, whose trees update-uki-dtbs copies into /boot/dtbs/qcom (not owned
+# by any package).
 modules_root=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
-dt_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/sl7,dt-provenance}
+dt_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/omarchy-sl7,dtbs-version}
 pacman_bin=${OMARCHY_SL7_PACMAN:-pacman}
 if grep -qx linux-sl7 "$modules_root/$kernel/pkgbase" 2>/dev/null; then
   pass "running kernel is linux-sl7 ($kernel)"

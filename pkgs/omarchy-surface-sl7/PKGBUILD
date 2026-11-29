@@ -6,7 +6,7 @@
 
 pkgname=omarchy-surface-sl7
 pkgver=0.1.0
-pkgrel=64
+pkgrel=65
 pkgdesc='Omarchy add-on for the Microsoft Surface Laptop 7 (Snapdragon X): initramfs, UKI device trees, touch resume, firmware installer'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -133,7 +133,7 @@ sha256sums=('ba3d524894ab1e691432417c50d8ea22f85b4a7b5bd70cb4ac609024814bd097'
             '8c483b94075a56d5fad7628bd8f548b8384c3a7f944611c68b00f08fce759d43'
             '129dbf0c44b1d841da5203a50a3603bfbe9f87cd86940f87de8618d4d2b245ab'
             '74850086b1b946293ea7812764ea1633b3e509d38dd6f46265987e9868f48f18'
-            '0b11f84679fa17cbe3916d14d57a1e27c484a466a3cf20471f6e91a2c172cd0c'
+            '4ed787136cc718bd831aa2e49aafabee42622ceffe80868a0d2a4cf12095b430'
             '64a6520c18dae8205e6802e7081a831a943412e4d5c7ef4d5f4cd81d1a9800d5'
             'b2b08c6b796cc43f3b807b9c083bb906577edfa7027a588867f9488fa92a439c'
             '897147e955439937365d1ae2e44c051faada34cf75684e9f74b391c73219585a'

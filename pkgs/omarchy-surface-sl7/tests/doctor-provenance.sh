@@ -19,7 +19,7 @@ fi
 mkdir -p "$tmp/modules/7.2.15-sl7" "$tmp/modules/7.3.6-omarchy"
 echo linux-sl7 >"$tmp/modules/7.2.15-sl7/pkgbase"
 echo linux-omarchy >"$tmp/modules/7.3.6-omarchy/pkgbase"
-printf 'omarchy-sl7-dtbs 1.0-1\0' >"$tmp/marker"
+printf '1.0-1\0' >"$tmp/marker"
 
 cat >"$tmp/pacman" <<'SHIM'
 #!/bin/bash
