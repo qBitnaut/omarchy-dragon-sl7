@@ -9,6 +9,8 @@
 #   - there is no st,leds property (the vd55g0 driver of Omarchy's kernel
 #     would take it as the strobe output), and no st,vd55g0 or st,vd55g1
 #     compatible that driver could bind;
+#   - the PM8550 flash LED controller (&pm8550_flash) is not enabled: the
+#     emitter is lit by the sensor's own strobe pin, not by that flash;
 # and on the 13.8 inch the IR sensor is described with the private
 # compatible omarchy-sl7,vd55g0-ir, and with nothing else.
 #
@@ -41,6 +43,23 @@ fail() {
 # get <dtb> <node> <property>: the value, or nothing when it is not there.
 get() {
     "$fdtget" -t "${4:-s}" "$1" "$2" "$3" 2> /dev/null || true
+}
+
+# flash_led_enabled: reads decompiled device tree text, prints "enabled" for
+# every node whose compatible names the Qualcomm SPMI flash LED controller
+# (qcom,spmi-flash-led, which &pm8550_flash is) and whose status is okay or
+# absent. A node nested in another does not hide it: the nodes are tracked by
+# depth.
+flash_led_enabled() {
+    awk '
+        /\{[[:space:]]*$/ { d++; flash[d] = 0; status[d] = "okay"; next }
+        /compatible = .*"qcom,spmi-flash-led"/ { flash[d] = 1 }
+        /status = / { status[d] = ($0 ~ /"okay"/ || $0 ~ /"ok"/) ? "okay" : "off" }
+        /^[[:space:]]*\};/ {
+            if (flash[d] && status[d] == "okay") print "enabled"
+            d--
+        }
+    '
 }
 
 ir_node=/soc@0/cci@ac15000/i2c-bus@0/camera@10
@@ -77,6 +96,11 @@ for model in romulus13 romulus15; do
     fi
     if grep -q 'st,vd55g' <<< "$text"; then
         fail "$model: an st,vd55g compatible in the tree"
+    fi
+    # The IR emitter is not the PM8550 flash: that controller (&pm8550_flash)
+    # must stay disabled in every tree.
+    if flash_led_enabled <<< "$text" | grep -q enabled; then
+        fail "$model: the PM8550 flash LED controller (&pm8550_flash) is enabled"
     fi
 
     marker="$(get "$dtb" / omarchy-sl7,dtbs-version)"

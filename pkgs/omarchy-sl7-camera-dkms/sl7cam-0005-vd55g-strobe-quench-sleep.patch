@@ -1,0 +1,189 @@
+vd55g: quench the strobe on stream end, failed start, suspend and shutdown
+
+ - stream off: the strobe pins go to input first, the stop no longer
+   depends on the expo cluster read, and on any error the sensor is
+   powered off at once (pm_runtime_put_sync_suspend) instead of after the
+   4 s autosuspend;
+ - failed start after STBY_START: CAMSS does not stop the sensor whose
+   start failed, so quench the pins, stop the stream and power it off now;
+ - one-shot arming: led_mode is none again at stream end and after a
+   failed start, so a client that dies mid-stream cannot leave the next
+   stream lit;
+ - system sleep: the driver had runtime callbacks only, which the PM core
+   counts as no sleep callbacks, so an active sensor kept running across a
+   suspend. Quench the pins and pm_runtime_force_suspend() on suspend,
+   force_resume on resume (nothing is restarted: user space arms the
+   strobe before every stream);
+ - .shutdown does the same as suspend.
+
+--- a/drivers/media/i2c/vd55g.c
++++ b/drivers/media/i2c/vd55g.c
+@@ -1391,6 +1391,40 @@
+ 	return ret;
+ }
+
++/*
++ * SL7 local: the strobe pins to inputs and, if asked, the stream stopped.
++ * Best effort and without locks, for paths that power the sensor off next
++ * (an I2C failure cannot stop the power-off, which is what ends the strobe).
++ */
++static void vd55g_quench(struct vd55g *sensor, bool stop)
++{
++	int ret = 0;
++
++	vd55g_update_gpios(sensor, sensor->ext_leds_mask, false);
++	if (stop)
++		vd55g_write(sensor, VD55G_REG_STREAMING,
++			    VD55G_STREAMING_STOP_STREAM, &ret);
++}
++
++/*
++ * SL7 local: one-shot arming. led_mode is none again once a stream has ended
++ * (or failed to start), so a client that dies mid-stream cannot leave the
++ * next stream lit. Called with the control handler lock held, after the
++ * sensor was quenched and, on error, powered off. If the strobe pins cannot
++ * be confirmed as inputs, nothing changes and the caps stay where they are.
++ */
++static void vd55g_led_reset(struct vd55g *sensor, struct v4l2_rect *crop)
++{
++	if (!sensor->led_ctrl)
++		return;
++
++	if (vd55g_set_led_mode(sensor, crop, V4L2_FLASH_LED_MODE_NONE))
++		return;
++
++	sensor->led_ctrl->cur.val = V4L2_FLASH_LED_MODE_NONE;
++	sensor->led_ctrl->val = V4L2_FLASH_LED_MODE_NONE;
++}
++
+ static int vd55g_enable_streams(struct v4l2_subdev *sd,
+ 				struct v4l2_subdev_state *state, u32 pad,
+ 				u64 streams_mask)
+@@ -1400,6 +1434,7 @@
+ 	struct v4l2_mbus_framefmt *format =
+ 		v4l2_subdev_state_get_format(state, 0);
+ 	const char *step;
++	bool started = false;
+ 	int ret;
+
+ 	ret = pm_runtime_resume_and_get(sensor->dev);
+@@ -1468,7 +1503,8 @@
+ 		goto err_rpm_put;
+ 	}
+
+-	/* Start streaming */
++	/* Start streaming. From here on the sensor may be streaming */
++	started = true;
+ 	vd55g_write(sensor, VD55G_REG_STBY, VD55G_STBY_START_STREAM, &ret);
+ 	if (ret) {
+ 		step = "STBY start";
+@@ -1493,7 +1529,14 @@
+
+ err_rpm_put:
+ 	dev_err(sensor->dev, "enable streams: %s failed: %d\n", step, ret);
+-	pm_runtime_put(sensor->dev);
++	/*
++	 * SL7 local: CAMSS does not stop a sensor whose start failed, and the
++	 * sensor may be streaming with the strobe armed. Quench it, then power
++	 * it off now instead of after the autosuspend delay.
++	 */
++	vd55g_quench(sensor, started);
++	pm_runtime_put_sync_suspend(sensor->dev);
++	vd55g_led_reset(sensor, crop);
+ 	return ret;
+ }
+
+@@ -1502,10 +1545,23 @@
+ 				 u64 streams_mask)
+ {
+ 	struct vd55g *sensor = to_vd55g(sd);
+-	int ret = 0;
++	struct v4l2_rect *crop = v4l2_subdev_state_get_crop(state, 0);
++	int gpio_ret, ret = 0;
+
+-	/* Retrieve Expo cluster to enable coldstart of AE */
+-	ret = vd55g_read_expo_cluster(sensor);
++	/*
++	 * SL7 local: the strobe pins to inputs before anything else, so the
++	 * strobe ends with the stream whatever happens to the stop below.
++	 */
++	gpio_ret = vd55g_update_gpios(sensor, sensor->ext_leds_mask, false);
++	if (gpio_ret)
++		dev_warn(sensor->dev, "Can't put the strobe pins to input: %d\n",
++			 gpio_ret);
++
++	/*
++	 * Retrieve Expo cluster to enable coldstart of AE. Best effort: the
++	 * stop must not depend on it (a failed read used to skip it).
++	 */
++	vd55g_read_expo_cluster(sensor);
+
+ 	vd55g_write(sensor, VD55G_REG_STREAMING, VD55G_STREAMING_STOP_STREAM,
+ 		    &ret);
+@@ -1517,9 +1573,15 @@
+
+ 	vd55g_grab_ctrls(sensor, false);
+
+-	pm_runtime_put_autosuspend(sensor->dev);
++	/* On any error power the sensor off now: reset ends the strobe */
++	if (ret || gpio_ret)
++		pm_runtime_put_sync_suspend(sensor->dev);
++	else
++		pm_runtime_put_autosuspend(sensor->dev);
+
+-	return ret;
++	vd55g_led_reset(sensor, crop);
++
++	return ret ? ret : gpio_ret;
+ }
+
+ static int vd55g_load_and_apply_patch(struct vd55g *sensor, const struct vd55g_fw_revision_map *fw_info)
+@@ -2586,10 +2648,40 @@
+ };
+ MODULE_DEVICE_TABLE(of, vd55g_dt_ids);
+
++/*
++ * SL7 local: a driver with runtime PM callbacks only leaves an active sensor
++ * as it is across a system suspend, and the sensor runs on its own: it would
++ * keep strobing, or hold the strobe pin wherever its logic froze. Quench it
++ * and power it off. Nothing is restarted on resume: user space arms the
++ * strobe again before every stream.
++ */
++static int __maybe_unused vd55g_suspend(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct vd55g *sensor = to_vd55g(sd);
++
++	if (!pm_runtime_status_suspended(dev))
++		vd55g_quench(sensor, false);
++
++	return pm_runtime_force_suspend(dev);
++}
++
++static int __maybe_unused vd55g_resume(struct device *dev)
++{
++	return pm_runtime_force_resume(dev);
++}
++
+ static const struct dev_pm_ops vd55g_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(vd55g_suspend, vd55g_resume)
+ 	SET_RUNTIME_PM_OPS(vd55g_power_off, vd55g_power_on, NULL)
+ };
+
++/* SL7 local: power the sensor off at shutdown and reboot, strobe included */
++static void vd55g_shutdown(struct i2c_client *client)
++{
++	vd55g_suspend(&client->dev);
++}
++
+ static struct i2c_driver vd55g_i2c_driver = {
+ 	.driver = {
+ 		.name  = "vd55g",
+@@ -2598,6 +2690,7 @@
+ 		},
+ 	.probe = vd55g_probe,
+ 	.remove = vd55g_remove,
++	.shutdown = vd55g_shutdown,
+ };
+
+ module_i2c_driver(vd55g_i2c_driver);
