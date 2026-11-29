@@ -6,6 +6,7 @@
 #   2. none of our patches adds an st,leds property
 #   3. the sl7-*.patch files and the PKGBUILD's sources agree
 #   4. the PKGBUILD conflicts with linux-sl7 and linux-omarchy-dtbs
+#   4b. check-dtbs.sh still checks that &pm8550_flash stays disabled
 #   5. no other package refers to this one (bar the two allowed readers), so
 #      nothing installs it by itself
 # Usage: fast-check.sh
@@ -37,6 +38,9 @@ done
 while IFS= read -r name; do
     [[ -f $here/$name ]] || fail "the PKGBUILD names $name, which is not there"
 done < <(grep -oE '^  sl7-[0-9]{4}-[^[:space:]]+\.patch$' "$here/PKGBUILD" | sed 's|^  ||')
+
+# The built-tree check keeps the PM8550 flash (the retired emitter path) disabled.
+grep -q 'qcom,spmi-flash-led' "$here/scripts/check-dtbs.sh" || fail "check-dtbs.sh no longer checks that &pm8550_flash stays disabled"
 
 grep -qE '^conflicts=\(.*\blinux-sl7\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-sl7"
 grep -qE '^conflicts=\(.*\blinux-omarchy-dtbs\b' "$here/PKGBUILD" || fail "PKGBUILD does not conflict with linux-omarchy-dtbs"

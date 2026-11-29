@@ -116,8 +116,8 @@ Upstream-Status: Not submitted
 +	 * which only our module reads, and which it honours only behind its own
 +	 * illuminator gate.
 +	 *
-+	 * The illuminator is the PM8550 flash, which this tree never enables, and
-+	 * there is no link to a flash LED. Never drive it as a continuous torch.
++	 * The IR emitter is lit by sensor GPIO 1 (strobe) alone. The PM8550 flash
++	 * path is retired: it stays disabled and there is no link to a flash LED.
 +	 *
 +	 * The master clock is not described by any SL7 resource: MCLK0 (gpio96)
 +	 * at 19.2 MHz.

@@ -31,7 +31,7 @@ _omarchy_pkgs=53c41949a3b6e049ebb34522cdad411eaacfd264
 _omarchy_rel=83
 _omarchy_raw="https://raw.githubusercontent.com/omacom/omarchy-pkgs/$_omarchy_pkgs/pkgbuilds/linux-omarchy-dtbs"
 pkgver=7.3
-pkgrel=83.1
+pkgrel=83.2
 pkgdesc="Device trees for the Microsoft Surface Laptop 7 on $_kernel"
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 arch=(aarch64)
@@ -83,7 +83,7 @@ b2sums=('3958fea31ee1141c79ccb01ef8dea9402c9dbc44876698dab92679a017208ac620da1da
         'a7db6b44550f0e8668b33535e99868a0755994b537706f2a2b68d4b2e0b5d9d12ec8d83fd7102f33503849d7da1128b8114056b180e2e32d2c1bf132477dff4a'
         '8e200e1e12540446ab49e013c3765efe031cde85968dab468feab3e64114a5b6ce0a175e831293711a7c1bcb45481e42142211dd0bca6c8f552a7f7c26e22a16'
         'bbddaae3662cdcf76352d28d528c0ee62f5ec70ba3f0554bbe6a113102639aad975b1ee39baea35edbeb706eadb0bdf3b5173019fb2e6fb7687e5b4df81ac950'
-        '8e70a15a8ef6173a10d6f3ea2e8f9d01bee47db1af0adae0c0f5697344cbc2ced618fb242e2ee6fee0680c66dfcee3fc7819472c792aa5c9349ac9c65409292c'
+        '05e320764891c918b0272d0e43b73d2566b298d24a8bfc3d581871738bf76837993a23d0b6fb6edb8905f88415d0799f6501fb5836af011c492b35f347f43fdb'
         'd32f1394fc88bffb876341abd52eef151677685652716b5c5a7fe794556f8880a9655934fe7a450ef56fd3d843d695a2243ad15243ab6779fae478aa77d46dfa')
 
 # A copy of the headers' tree sources, with the patches applied. A patch of
