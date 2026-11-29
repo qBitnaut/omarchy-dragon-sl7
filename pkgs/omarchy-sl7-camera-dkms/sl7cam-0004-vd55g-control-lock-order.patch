@@ -1,0 +1,101 @@
+vd55g: init the control handler before it becomes the state lock
+
+sd.state_lock = ctrl_handler.lock ran before v4l2_ctrl_handler_init(),
+so it copied NULL, the subdev state got a lock of its own, and the
+control handler lock and the state lock were two different mutexes.
+enable_streams (state lock only) called __v4l2_ctrl_handler_setup() and
+set_fmt called __v4l2_ctrl_modify_range(), both of which want the
+handler lock, and s_ctrl read the active state without its lock. A stream
+start racing a control write could replay a stale led_mode over a
+concurrent off.
+
+Initialize the handler in vd55g_subdev_init() before state_lock is
+assigned. vd55g_init_ctrls() no longer initializes or frees the handler
+and reads the active state without the lock (creating a control takes the
+handler lock, which is now the state lock). The error paths free the
+handler once, and a failed init_ctrls also cleans the subdev state up.
+
+--- a/drivers/media/i2c/vd55g.c
++++ b/drivers/media/i2c/vd55g.c
+@@ -1975,16 +1975,18 @@
+ 	struct v4l2_fwnode_device_properties fwnode_props;
+ 	struct vd55g_vblank_limits vblank;
+ 	unsigned int hblank;
++	/*
++	 * Not locked: the state lock is the control handler lock, which
++	 * creating a control takes. Probe is the only user of the sensor here.
++	 */
+ 	struct v4l2_subdev_state *state =
+-		v4l2_subdev_lock_and_get_active_state(&sensor->sd);
++		v4l2_subdev_get_unlocked_active_state(&sensor->sd);
+ 	struct v4l2_rect *crop = v4l2_subdev_state_get_crop(state, 0);
+ 	struct v4l2_mbus_framefmt *format =
+ 		v4l2_subdev_state_get_format(state, 0);
+ 	s32 pixel_rate = vd55g_get_pixel_rate(sensor, format);
+ 	int ret;
+
+-	v4l2_ctrl_handler_init(hdl, 16);
+-
+ 	/* Flip cluster */
+ 	sensor->hflip_ctrl =
+ 		v4l2_ctrl_new_std(hdl, ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
+@@ -2059,20 +2061,16 @@
+
+ 	ret = v4l2_fwnode_device_parse(sensor->dev, &fwnode_props);
+ 	if (ret)
+-		goto free_ctrls;
++		return ret;
+
+ 	ret = v4l2_ctrl_new_fwnode_properties(hdl, ops, &fwnode_props);
+ 	if (ret)
+-		goto free_ctrls;
++		return ret;
+
++	/* The caller frees the handler on error: it initialized it */
+ 	sensor->sd.ctrl_handler = hdl;
+-	goto unlock_state;
+
+-free_ctrls:
+-	v4l2_ctrl_handler_free(hdl);
+-unlock_state:
+-	v4l2_subdev_unlock_state(state);
+-	return ret;
++	return 0;
+ }
+
+ static int vd55g_detect(struct vd55g *sensor)
+@@ -2316,6 +2314,14 @@
+ 		return ret;
+ 	}
+
++	/*
++	 * The state lock is the control handler lock, so the handler must be
++	 * initialized before it is read: the callbacks that hold the state lock
++	 * (enable_streams, set_fmt) call the __v4l2_ctrl_* helpers, which need
++	 * the handler lock. Read before the init it is NULL, the subdev then
++	 * gets a lock of its own, and the two are different mutexes.
++	 */
++	v4l2_ctrl_handler_init(&sensor->ctrl_handler, 16);
+ 	sensor->sd.state_lock = sensor->ctrl_handler.lock;
+ 	ret = v4l2_subdev_init_finalize(&sensor->sd);
+ 	if (ret) {
+@@ -2331,15 +2337,15 @@
+ 	if (ret) {
+ 		dev_err(sensor->dev, "Controls initialization failed %d\n",
+ 			ret);
+-		goto err_media;
++		goto err_state;
+ 	}
+
+ 	return 0;
+
++err_state:
++	v4l2_subdev_cleanup(&sensor->sd);
+ err_ctrls:
+-	v4l2_ctrl_handler_free(sensor->sd.ctrl_handler);
+-
+-err_media:
++	v4l2_ctrl_handler_free(&sensor->ctrl_handler);
+ 	media_entity_cleanup(&sensor->sd.entity);
+ 	return ret;
+ }

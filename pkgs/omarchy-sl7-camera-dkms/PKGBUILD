@@ -16,7 +16,7 @@ pkgname=omarchy-sl7-camera-dkms
 # source directory name at its last hyphen, so it cannot hold one), so a new
 # pkgrel is a new DKMS build, and modinfo -F omarchy_sl7_camera shows it.
 pkgver=0.1
-pkgrel=1
+pkgrel=2
 pkgdesc="DKMS camera modules for the Microsoft Surface Laptop 7 on linux-omarchy (IR sensor, 12 MHz front camera)"
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 arch=(aarch64)
@@ -49,6 +49,10 @@ source=(
   0099-media-i2c-ov02c10-Support-a-12-MHz-external-clock.patch
   sl7cam-0001-vd55g-private-binding.patch
   sl7cam-0002-marker-module-info.patch
+  sl7cam-0003-vd55g-ir-committed-state.patch
+  sl7cam-0004-vd55g-control-lock-order.patch
+  sl7cam-0005-vd55g-strobe-quench-sleep.patch
+  sl7cam-0006-vd55g-fail-closed-hardening.patch
   dkms.conf
   Makefile
   omarchy-sl7-camera.conf
@@ -62,6 +66,10 @@ b2sums=('655f5a7e24075f4bc25c53740be6e81d8d8ae01cf48814c7b964847fc07b7c150fbaf1f
         'ab25d2489e8eb5bbff6f58f2a891ca28b6e3820189e6b55c1e0fd2944642ac45589d3d0e0e43b4704196f658e4b96e245a67503d24bcfed652b99f1e6da39740'
         'db911a835c54f12a1dffb48db581b026496c9303619703d2c8c1d50cbf6c2825f241c130757a247bf89a7da020d43356cdbb4699d226d615514f572bb8976778'
         '23679ea9608726982075295d8846ac6be564b64119836cf8705f228b159330b2c349302da47455511e06fe4d716bad575b43682dcf78139317fe24d117c869d0'
+        '73a1b8d62deaf4f23509a0c98aa12fc763db4dc5260e3b420a200b3dbe9f6c5dd72320cd8ca934607cffe3f541f76c0a583e951efd203117ee1de4ba5d9f1877'
+        '26c8e5afc332075d331fd4aaa5e4dcf2eec982ed66b5a4e2d00a9ca3b48d8e757b51fdd701922c0a5ab6f642cfff392bf3ed3bc55e6f086480bf9e4237720c3a'
+        '1b22962235a4b41dceef80d4d49d4f4abf6021ae15a0d25e9ddd90cb82e2043ae7f0f96b933e3977f940d52f5e37bf801d44ae53e81baacded0f4fedab15114e'
+        '8297d5ccf976cb0b89e09065f0f67c8a2edf729ad4d9a83a50c21fa0a4010b50e5d655f9cc1371c90cc96a8e2bc558c26c39ea046793d48d32c8270fe9ee1432'
         'a46829ef5a2d106a3fabb1f519790b8d2b7d62c0196d3cbeb9c431edf61208c28f1f6de5860ae2ede7906f24beaf2bb653bfd9e341f2358f2afc3b86d263e591'
         '2743d83adb05f74b4f955e619b4071057ec288223bf72695e4f08734dd97699d49e7cea38e22eedccf7c9e319bf53fd687be8e9183d73f34ef326eb1072c374f'
         'dc0b6b034bcc80d62698da4e37be0f1b1d82c87133ffcce4fbecaf3805fcbe585114cc34a2f521381c961a5c25d4870b0022fa9b1f804dd2f73259b04977f5f7'
@@ -80,7 +88,11 @@ prepare() {
     2935-media-i2c-ov02c10-Narrow-chip-id-check-down-to-match.patch \
     0099-media-i2c-ov02c10-Support-a-12-MHz-external-clock.patch \
     sl7cam-0001-vd55g-private-binding.patch \
-    sl7cam-0002-marker-module-info.patch; do
+    sl7cam-0002-marker-module-info.patch \
+    sl7cam-0003-vd55g-ir-committed-state.patch \
+    sl7cam-0004-vd55g-control-lock-order.patch \
+    sl7cam-0005-vd55g-strobe-quench-sleep.patch \
+    sl7cam-0006-vd55g-fail-closed-hardening.patch; do
     echo "Applying $p..."
     patch -d tree -Np1 --fuzz=0 < "$p"
   done

@@ -111,6 +111,10 @@ done
 modinfo -F vermagic /tmp/mod/vd55g.ko
 modinfo -F omarchy_sl7_camera /tmp/mod/vd55g.ko | grep -qx "$dkmsver"
 modinfo -F omarchy_sl7_camera /tmp/mod/ov02c10.ko | grep -qx "$dkmsver"
+# The safety revision of the IR strobe path (the contract of the bridge and
+# the hook, README.md): a tag, and a read-only module parameter.
+modinfo -F omarchy_sl7_ir_safety /tmp/mod/vd55g.ko | grep -qx 1
+modinfo -p /tmp/mod/vd55g.ko | grep -q '^omarchy_sl7_ir_safety:'
 
 echo "::group::pacman -U (the real DKMS hook builds and installs the modules)"
 pacman -U --noconfirm "$pkg"
@@ -141,7 +145,14 @@ if grep -qE 'st,|acpi:' /out/vd55g-aliases.txt; then
     echo "vd55g has an ST or ACPI alias" >&2
     exit 1
 fi
-modinfo -k "$kver" -F firmware vd55g
+modinfo -k "$kver" -F firmware vd55g | tee /out/vd55g-firmware.txt
+grep -qx 'vd55g0-cut1.bin' /out/vd55g-firmware.txt
+grep -qx 'vd55g0-cut2.bin' /out/vd55g-firmware.txt
+if grep -q 'vd55g1' /out/vd55g-firmware.txt; then
+    echo "vd55g names the vd55g1 firmware, which it cannot load" >&2
+    exit 1
+fi
+[[ $(modinfo -k "$kver" -F omarchy_sl7_ir_safety vd55g) == 1 ]]
 
 # depmod resolves ov02c10 to ours, ahead of the kernel's.
 modprobe -S "$kver" --show-depends ov02c10 | tee /out/ov02c10-resolve.txt

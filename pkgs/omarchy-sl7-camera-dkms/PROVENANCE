@@ -37,6 +37,18 @@ Patches that change the snapshot at package build time (applied by prepare())
   sl7cam-0001  private binding: only omarchy-sl7,vd55g0-ir, strobe GPIO from
                omarchy-sl7,strobe-gpio, never st,leds
   sl7cam-0002  MODULE_INFO(omarchy_sl7_camera, <version>) in both modules
+  sl7cam-0003  vd55g: the IR timing caps follow the committed led_mode, not the
+               pending control value; no auto exposure or 3A lock undo while armed
+  sl7cam-0004  vd55g: control handler initialized before it becomes the state lock
+  sl7cam-0005  vd55g: strobe pin to input and sensor stop on stream end, failed
+               start, system suspend and shutdown; led_mode reset at stream end
+  sl7cam-0006  vd55g: fail closed on a failed firmware patch; illuminator=0 before
+               the property read; no vd55g1.bin; mclk parameters 0444; honest
+               timing log; MODULE_INFO(omarchy_sl7_ir_safety) and the parameter
+
+  The snapshot above stays exactly as linux-sl7 carries it (the hashes above are
+  checked by scripts/fast-check.sh). The safety work is in these patches, which
+  are ours and not in linux-sl7: pkgs/linux-sl7 still has the behaviour they fix.
 
 ov02c10.c (fetched at package build time, pinned by b2sum in the PKGBUILD)
 

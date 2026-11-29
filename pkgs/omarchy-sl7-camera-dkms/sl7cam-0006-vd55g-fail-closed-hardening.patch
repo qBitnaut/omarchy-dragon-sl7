@@ -1,0 +1,165 @@
+vd55g: fail closed on a firmware patch failure, safety revision, smaller fixes
+
+ - the firmware patch result was ignored: a missing file, a short write
+   or a version mismatch ended in a bound, booted sensor with the strobe
+   control. vd55g_boot() now fails, so the probe and every power-on fail
+   (F6);
+ - illuminator=0 returns before the omarchy-sl7,strobe-gpio property is
+   read, so a malformed property cannot fail the probe and take the front
+   camera with it;
+ - drop MODULE_FIRMWARE("vd55g1.bin"): the module binds vd55g0 only, and
+   mkinitcpio warned about the missing file;
+ - mclk_index and mclk_hz are 0444: the strobe timing caps rest on the
+   clock they select (F8);
+ - the IR strobe timing log line says that the times are nominal, from the
+   declared pixel clock, not measured, and that the 18.6 fps observed on
+   the laptop suggests they may be 2x too short. The timing arithmetic is
+   unchanged (F4);
+ - safety revision 1 of the strobe path: MODULE_INFO(omarchy_sl7_ir_safety)
+   and the read-only module parameter omarchy_sl7_ir_safety, for the
+   consumers that arm the emitter to require.
+
+--- a/drivers/media/i2c/vd55g.c
++++ b/drivers/media/i2c/vd55g.c
+@@ -1097,8 +1097,9 @@
+ 	duty_x100 = div_u64(10000ULL * expo, timings.frame_length);
+
+ 	dev_info(sensor->dev,
+-		 "IR strobe timing: exposure %u lines = %llu us (limit %u, Windows %u), frame length %u lines = %llu us = %llu.%02llu fps (minimum %u, Windows %u), duty %llu.%02llu %% (Windows 5.71), line length %u px, gain a=%d d=%d, auto exposure off\n",
+-		 expo, expo_us, vd55g_ir_expo_cap(sensor, crop),
++		 "IR strobe timing, NOMINAL (computed from the declared pixel clock %u Hz, not measured; the lit IR stream measured 18.6 fps on the laptop, about half of the nominal rate below, so the real times may be about twice these: UNVERIFIED): exposure %u lines = %llu us (limit %u, Windows %u), frame length %u lines = %llu us = %llu.%02llu fps (minimum %u, Windows %u), duty %llu.%02llu %% (Windows 5.71), line length %u px, gain a=%d d=%d, auto exposure off\n",
++		 sensor->pixel_clock, expo, expo_us,
++		 vd55g_ir_expo_cap(sensor, crop),
+ 		 VD55G_IR_WIN_EXPO_LINES, timings.frame_length, frame_us,
+ 		 div_u64(fps_x100, 100), fps_x100 % 100,
+ 		 vd55g_ir_frame_min(sensor, crop), VD55G_IR_WIN_FRAME_LINES,
+@@ -1682,8 +1683,20 @@
+ 		return -ENODEV;
+ 	}
+
+-	if (fw_info->needs_patch)
+-		vd55g_load_and_apply_patch(sensor, fw_info);
++	/*
++	 * SL7 local: fail closed. The strobe timing caps are register writes
++	 * whose meaning is known for the patched firmware only, so a sensor
++	 * whose patch failed to load is not booted, and never gets a strobe.
++	 */
++	if (fw_info->needs_patch) {
++		ret = vd55g_load_and_apply_patch(sensor, fw_info);
++		if (ret) {
++			dev_err(sensor->dev,
++				"Firmware patch failed (%d): not booting the sensor\n",
++				ret);
++			return ret;
++		}
++	}
+
+ 	if (!fw_info->needs_patch || sensor->info->needs_patch_boot) {
+ 		vd55g_write(sensor, VD55G_REG_BOOT, VD55G_BOOT_BOOT, &ret);
+@@ -2296,6 +2309,28 @@
+  * started. A change while streaming is written at once, but start-up
+  * ordering is what the IR emitter test relies on.
+  */
++/*
++ * The safety revision of the strobe path, for whatever arms the emitter
++ * (the sl7-ir-bridge, the boot hook, sl7-doctor): modinfo -F
++ * omarchy_sl7_ir_safety, or /sys/module/vd55g/parameters/omarchy_sl7_ir_safety
++ * (read-only) on a loaded module. A module without it has none of what
++ * follows. Raise it when the strobe safety behaviour changes in a way a
++ * consumer must be able to require.
++ *
++ *   1  the timing caps follow the committed led_mode; auto exposure and the
++ *      3A lock cannot undo manual exposure while armed; the strobe pins go
++ *      to input and the sensor stops at stream end, on a failed start, on
++ *      system suspend and at shutdown; led_mode is none again at stream end;
++ *      a failed firmware patch fails the probe and every power-on; the mclk
++ *      parameters cannot change at run time
++ */
++#define VD55G_IR_SAFETY_REV 1
++
++static int omarchy_sl7_ir_safety = VD55G_IR_SAFETY_REV;
++module_param(omarchy_sl7_ir_safety, int, 0444);
++MODULE_PARM_DESC(omarchy_sl7_ir_safety,
++		 "SL7 local: safety revision of the IR strobe path (read only)");
++
+ static bool illuminator = true;
+ module_param(illuminator, bool, 0444);
+ MODULE_PARM_DESC(illuminator,
+@@ -2312,6 +2347,16 @@
+ 		sensor->gpios[i] = VD55G_GPIO_MODE_IN;
+ 	sensor->ext_leds_mask = 0;
+
++	/*
++	 * illuminator=0 is the way to turn the emitter off, and it must work
++	 * on a device tree that gets the property wrong: no property read, so
++	 * a malformed one cannot fail the probe and take the camera with it.
++	 */
++	if (!illuminator) {
++		dev_info(sensor->dev, "illuminator=0: strobe disabled\n");
++		return 0;
++	}
++
+ 	if (!device_property_present(sensor->dev, "omarchy-sl7,strobe-gpio"))
+ 		return 0;
+
+@@ -2327,14 +2372,9 @@
+ 		return -EINVAL;
+ 	}
+
+-	if (!illuminator) {
+-		dev_info(sensor->dev,
+-			 "omarchy-sl7,strobe-gpio ignored: illuminator=0\n");
+-		return 0;
+-	}
+-
+ 	dev_warn(sensor->dev,
+-		 "illuminator=1: strobe GPIO output and led_mode control enabled\n");
++		 "illuminator=1: strobe GPIO output and led_mode control enabled (IR safety revision %d)\n",
++		 omarchy_sl7_ir_safety);
+ 	sensor->gpios[strobe_gpio] = VD55G_GPIO_MODE_STROBE;
+ 	set_bit(strobe_gpio, &sensor->ext_leds_mask);
+
+@@ -2424,8 +2464,10 @@
+  * HACK(linux-sl7): the Surface Laptop 7 IR camera module does not say which
+  * camera master clock feeds it (Windows ACPI resources name none). These
+  * parameters let the probe procedure try MCLK0..3 (and no clock at all)
+- * without rebuilding the device tree. They are read at probe time, so set
+- * them and rebind the device:
++ * without rebuilding the device tree. They are read at probe time and the
++ * strobe timing caps rest on the clock they select, so they are read-only
++ * (0444): pass them as module options (modprobe vd55g mclk_index=1), they
++ * cannot be changed on a loaded module:
+  *
+  *   mclk_index  -1 use the device tree clock (default), 0..3 use
+  *               cam_cc_mclk<N>_clk and the "mclk<N>" pinctrl state,
+@@ -2439,12 +2481,12 @@
+ #define VD55G_MCLK_HZ_DEFAULT 19200000
+
+ static int mclk_index = -1;
+-module_param(mclk_index, int, 0644);
+-MODULE_PARM_DESC(mclk_index, "HACK: -1 DT clock (default), 0..3 camcc MCLK<N>, -2 no clock");
++module_param(mclk_index, int, 0444);
++MODULE_PARM_DESC(mclk_index, "HACK: -1 DT clock (default), 0..3 camcc MCLK<N>, -2 no clock (module option only: not writable at run time)");
+
+ static unsigned int mclk_hz;
+-module_param(mclk_hz, uint, 0644);
+-MODULE_PARM_DESC(mclk_hz, "HACK: 0 (default) keep the DT clock rate; with mclk_index -1 set the DT clock to this rate; with mclk_index >= 0 or -2 the rate used (0 = 19200000)");
++module_param(mclk_hz, uint, 0444);
++MODULE_PARM_DESC(mclk_hz, "HACK: 0 (default) keep the DT clock rate; with mclk_index -1 set the DT clock to this rate; with mclk_index >= 0 or -2 the rate used (0 = 19200000) (module option only: not writable at run time)");
+
+ static unsigned int vd55g_mclk_hz(void)
+ {
+@@ -2701,7 +2743,6 @@
+ MODULE_DESCRIPTION("VD55G camera subdev driver");
+ MODULE_FIRMWARE("vd55g0-cut1.bin");
+ MODULE_FIRMWARE("vd55g0-cut2.bin");
+-MODULE_FIRMWARE("vd55g1.bin");
+ MODULE_LICENSE("GPL");
+
+ /*
+@@ -2713,3 +2754,5 @@
+ #define OMARCHY_SL7_CAMERA_VERSION "unknown"
+ #endif
+ MODULE_INFO(omarchy_sl7_camera, OMARCHY_SL7_CAMERA_VERSION);
++/* The safety revision of the strobe path: see VD55G_IR_SAFETY_REV */
++MODULE_INFO(omarchy_sl7_ir_safety, __stringify(VD55G_IR_SAFETY_REV));
