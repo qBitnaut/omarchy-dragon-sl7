@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           pkg=$(ls out/*.pkg.tar.* | head -n1)
-          tar -tf "$pkg" | grep -E 'usr/bin/sl7-ir-bridge|sl7-ir-bridge.service|71-sl7-ir-bridge.rules|modprobe.d/sl7-ir-bridge.conf'
+          tar -tf "$pkg" | grep -E 'usr/bin/sl7-ir-bridge|sl7-ir-bridge.service|71-sl7-ir-bridge.rules|72-sl7-ir-bridge-sensor.rules|modprobe.d/sl7-ir-bridge.conf'
           mkdir x && tar -C x -xf "$pkg"
           file x/usr/bin/sl7-ir-bridge | grep -q 'ARM aarch64'
 
