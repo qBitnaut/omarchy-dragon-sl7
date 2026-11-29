@@ -1,0 +1,86 @@
+name: omarchy-sl7-camera-dkms
+
+# The DKMS camera modules (vd55g and ov02c10) for the Surface Laptop 7 on
+# Omarchy's own kernel. The package is opt-in (nothing depends on it, DKMS
+# builds it only for -omarchy kernels, and it conflicts with linux-sl7), so a
+# run of this workflow changes nothing on an installed laptop. Path filters: it
+# does not start the linux-sl7 build, and pushes under pkgs/linux-sl7 do not
+# start it. The build job compiles both modules against the current edge
+# linux-omarchy-headers, so a run is also the early warning for kernel API
+# drift.
+
+on:
+  push:
+    paths:
+      - 'pkgs/omarchy-sl7-camera-dkms/**'
+      - '.github/workflows/omarchy-sl7-camera-dkms.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Arch Linux ARM build environment (omacom/omarchy-pkg-builder, aarch64),
+  # pinned by digest, the same image as linux-sl7.
+  BUILDER_IMAGE: ghcr.io/omacom/omarchy-pkg-builder@sha256:a0cedbe8fb2f15aa34217ddd8a74a5e12003dc442f16f1825ab2b9e023488a63
+
+jobs:
+  fast-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Static checks
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -x -s bash -S warning pkgs/omarchy-sl7-camera-dkms/scripts/*.sh
+          pkgs/omarchy-sl7-camera-dkms/scripts/fast-check.sh
+
+  build:
+    needs: fast-check
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # linux-omarchy and linux-omarchy-headers come from Omarchy's edge
+      # channel inside the container. The script builds the package, compiles
+      # both modules against the headers, installs the package so the real DKMS
+      # alpm hook builds them, checks what was installed, and removes it again.
+      - name: Build and check in ALARM container
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker run --rm --platform linux/arm64 --user 0 \
+            -e GITHUB_STEP_SUMMARY=/out/summary.md \
+            -v "$PWD/pkgs/omarchy-sl7-camera-dkms:/src:ro" \
+            -v "$PWD/out:/out" \
+            "$BUILDER_IMAGE" bash /src/scripts/ci-build.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          [ -f out/summary.md ] && cat out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: omarchy-sl7-camera-dkms-aarch64
+          path: out/*.pkg.tar.zst
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: omarchy-sl7-camera-dkms-logs
+          path: |
+            out/*.log
+            out/*.txt
+            out/summary.md
+          if-no-files-found: ignore

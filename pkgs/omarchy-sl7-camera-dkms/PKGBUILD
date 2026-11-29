@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Maintainer: qBitnaut <19711592+qBitnaut@users.noreply.github.com>
+#
+# DKMS modules for the Surface Laptop 7 cameras on Omarchy's own kernel
+# (linux-omarchy): the infrared sensor driver (vd55g) and the front camera
+# driver with a 12 MHz clock (ov02c10), built out of tree against
+# linux-omarchy-headers, plus the vd55g0 sensor firmware.
+#
+# Opt-in and inert: no package depends on it, DKMS builds it only for kernels
+# whose release ends in -omarchy, and it conflicts with linux-sl7 (which ships
+# the same firmware files and carries these drivers in its own kernel). It
+# contains no boot hook and changes no device tree: see README.md.
+
+pkgname=omarchy-sl7-camera-dkms
+# Our own version. The DKMS module version is <pkgver>.<pkgrel> (DKMS splits a
+# source directory name at its last hyphen, so it cannot hold one), so a new
+# pkgrel is a new DKMS build, and modinfo -F omarchy_sl7_camera shows it.
+pkgver=0.1
+pkgrel=1
+pkgdesc="DKMS camera modules for the Microsoft Surface Laptop 7 on linux-omarchy (IR sensor, 12 MHz front camera)"
+url='https://github.com/qBitnaut/omarchy-dragon-sl7'
+arch=(aarch64)
+license=(GPL-2.0-only)
+depends=(dkms linux-omarchy-headers)
+conflicts=(linux-sl7)
+
+# ov02c10: the mainline driver of the kernel Omarchy builds (v7.3.6), then
+# Omarchy's own patch for it (the only one of its patches that touches the
+# file), then ours (0099, rebased onto that patch). Moving either pin is a
+# reviewed change: refresh the b2sums, and a patch that no longer applies at
+# --fuzz=0 stops the build.
+_kernel_tag=v7.3.6
+_omarchy_pkgs=53c41949a3b6e049ebb34522cdad411eaacfd264
+_omarchy_raw="https://raw.githubusercontent.com/omacom/omarchy-pkgs/$_omarchy_pkgs/pkgbuilds/linux-omarchy-aarch64"
+
+# VD55G0 sensor firmware patches (GPL-2.0, STMicroelectronics), the pinned
+# commit of petm5/vd55g-firmware that linux-sl7 uses.
+_vd55g_fw=e519457ec5e379a791a6a28e8dbda03499c75bb7  # 2026-07-21
+
+# The dkms module version: see pkgver.
+_dkms_ver=$pkgver.$pkgrel
+
+source=(
+  "ov02c10-$_kernel_tag.c::https://raw.githubusercontent.com/gregkh/linux/$_kernel_tag/drivers/media/i2c/ov02c10.c"
+  "2935-media-i2c-ov02c10-Narrow-chip-id-check-down-to-match.patch::$_omarchy_raw/2935-media-i2c-ov02c10-Narrow-chip-id-check-down-to-match.patch"
+  "vd55g-firmware-$_vd55g_fw.tar.gz::https://github.com/petm5/vd55g-firmware/archive/$_vd55g_fw.tar.gz"
+  vd55g.c
+  vd55g-fw.h
+  0099-media-i2c-ov02c10-Support-a-12-MHz-external-clock.patch
+  sl7cam-0001-vd55g-private-binding.patch
+  sl7cam-0002-marker-module-info.patch
+  dkms.conf
+  Makefile
+  omarchy-sl7-camera.conf
+  LICENSE.vd55g-firmware
+)
+b2sums=('655f5a7e24075f4bc25c53740be6e81d8d8ae01cf48814c7b964847fc07b7c150fbaf1ffbc65ead79fc2c53267aaa2fea18aa43cd128509627a1652a78e8684a'
+        'fd62bd8a8f1438c543b4c488a25e883c856f56d4f57af9761c29a729cc65bd1b880f6e2c6811c3730a552e9936e99c1d75b1ad5c17d1bfcef625749f1a8135ef'
+        '1571945eaad45e46ecdb91ef0ed305d8574f20f8ec3be76f41912d3708c66e22a1c4123cdc9ece4440260d2de1bd896575e44dbcde5ae459a4f1117fe4280358'
+        '46af69aa51c9355b745c9289669b7f32b84530ae503c7cc29a24f08394114c42c1d60ac049f13b1d5845f1fb8e679ccef7c336c2f917292e67a8c54141e8057d'
+        '8de6f9bb06ebbc157dfbada6eb5e19fc134124948c04116484e7af5bfa054a635af0122b4848622988491cc544532e86e6091e0c4c2d009d10f307b79473fe37'
+        'ab25d2489e8eb5bbff6f58f2a891ca28b6e3820189e6b55c1e0fd2944642ac45589d3d0e0e43b4704196f658e4b96e245a67503d24bcfed652b99f1e6da39740'
+        'db911a835c54f12a1dffb48db581b026496c9303619703d2c8c1d50cbf6c2825f241c130757a247bf89a7da020d43356cdbb4699d226d615514f572bb8976778'
+        '23679ea9608726982075295d8846ac6be564b64119836cf8705f228b159330b2c349302da47455511e06fe4d716bad575b43682dcf78139317fe24d117c869d0'
+        'a46829ef5a2d106a3fabb1f519790b8d2b7d62c0196d3cbeb9c431edf61208c28f1f6de5860ae2ede7906f24beaf2bb653bfd9e341f2358f2afc3b86d263e591'
+        '2743d83adb05f74b4f955e619b4071057ec288223bf72695e4f08734dd97699d49e7cea38e22eedccf7c9e319bf53fd687be8e9183d73f34ef326eb1072c374f'
+        'dc0b6b034bcc80d62698da4e37be0f1b1d82c87133ffcce4fbecaf3805fcbe585114cc34a2f521381c961a5c25d4870b0022fa9b1f804dd2f73259b04977f5f7'
+        '32a80b75525a908bf3dd382c3bf7c94483bc235749e2f68cbb983093825736c9493daeb8c62d399beab63fd5f85da04b9e235eb03c0907a579ca9c2540bbd8eb')
+
+# The sources of both modules in the layout the patches use, with the patches
+# applied. vd55g.c is a snapshot of the linux-sl7 driver (see PROVENANCE).
+prepare() {
+  rm -rf tree
+  mkdir -p tree/drivers/media/i2c
+  cp "ov02c10-$_kernel_tag.c" tree/drivers/media/i2c/ov02c10.c
+  cp vd55g.c vd55g-fw.h tree/drivers/media/i2c/
+
+  local p
+  for p in \
+    2935-media-i2c-ov02c10-Narrow-chip-id-check-down-to-match.patch \
+    0099-media-i2c-ov02c10-Support-a-12-MHz-external-clock.patch \
+    sl7cam-0001-vd55g-private-binding.patch \
+    sl7cam-0002-marker-module-info.patch; do
+    echo "Applying $p..."
+    patch -d tree -Np1 --fuzz=0 < "$p"
+  done
+}
+
+# Nothing to build here: DKMS compiles the modules against each installed
+# kernel's headers.
+
+package() {
+  local dst="$pkgdir/usr/src/omarchy-sl7-camera-$_dkms_ver"
+
+  install -Dm644 -t "$dst" \
+    tree/drivers/media/i2c/vd55g.c \
+    tree/drivers/media/i2c/vd55g-fw.h \
+    tree/drivers/media/i2c/ov02c10.c
+  install -Dm644 dkms.conf "$dst/dkms.conf"
+  install -Dm644 Makefile "$dst/Makefile"
+  sed -i "s|@VERSION@|$_dkms_ver|g" "$dst/dkms.conf" "$dst/Makefile"
+  if grep -q '@VERSION@' "$dst/dkms.conf" "$dst/Makefile"; then
+    echo "a version placeholder is left in the DKMS sources" >&2
+    return 1
+  fi
+
+  install -Dm644 -t "$pkgdir/usr/lib/firmware" \
+    "vd55g-firmware-$_vd55g_fw/vd55g0-cut1.bin" \
+    "vd55g-firmware-$_vd55g_fw/vd55g0-cut2.bin"
+  install -Dm644 LICENSE.vd55g-firmware \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.vd55g-firmware"
+
+  install -Dm644 omarchy-sl7-camera.conf \
+    "$pkgdir/usr/lib/modprobe.d/omarchy-sl7-camera.conf"
+}
+
+# vim:set ts=8 sts=2 sw=2 et:

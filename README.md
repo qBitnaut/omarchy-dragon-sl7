@@ -433,7 +433,7 @@ Server = https://github.com/qBitnaut/omarchy-dragon-sl7/releases/download/repo-a
 ```
 
 - `.github/workflows/publish-repo.yml` runs after linux-sl7, iptsd, omarchy-surface-sl7,
-  omarchy-sl7-keyring, howdy-next, sl7-ir-bridge, omarchy-sl7-faceunlock, omarchy-sl7-battery and omarchy-sl7-dtbs succeed on main (and on manual dispatch). It takes their latest artifacts
+  omarchy-sl7-keyring, howdy-next, sl7-ir-bridge, omarchy-sl7-faceunlock, omarchy-sl7-battery, omarchy-sl7-dtbs and omarchy-sl7-camera-dkms succeed on main (and on manual dispatch). It takes their latest artifacts
   plus the packages already on the release, refuses firmware files, signs every package
   (`gpg --detach-sign`), runs `repo-add --sign`, keeps the current and previous version of each
   package, and replaces the assets. Concurrent runs queue.
