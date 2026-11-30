@@ -642,6 +642,23 @@ Two layers prevent that:
 `sl7-doctor` flags a bridge that is stuck (section 11), and `omarchy-sl7-faceunlock status` shows
 the same with the holders.
 
+#### sl7-doctor and the IR emitter gate
+
+`sl7-ir-bridge` refuses to arm the IR emitter unless the sensor's bound driver is the
+safety-revised `vd55g` of `omarchy-sl7-camera-dkms` (`/sys/module/vd55g/parameters/omarchy_sl7_ir_safety`
+at least 1). It does not check on linux-sl7, whose own driver has the timing caps and which is
+recognised by `/usr/lib/modules/<release>/pkgbase`. `sl7-doctor` mirrors this, warn only:
+
+- linux-sl7: one `INFO` line, nothing else is checked;
+- any other kernel, with the camera device tree active (marker ends `+camera-dkms`) or an IR
+  sensor subdevice present: `vd55g` bound at CCI0 `0x10` and the safety revision >= 1;
+- with `sl7-ir-bridge` installed: `/run/sl7-ir-bridge/untrusted-driver` (the bridge refused a
+  session) is absent.
+
+Read-only checks on the laptop, one at a time: `sl7-doctor | grep -i -E 'IR|vd55g'`,
+then `cat /usr/lib/modules/$(uname -r)/pkgbase`, then `ls /run/sl7-ir-bridge/`.
+`tests/doctor-provenance.sh` covers the cases with fixture trees.
+
 #### Using the camera in a browser
 
 The camera is a libcamera device behind PipeWire, so a browser has to use the PipeWire camera

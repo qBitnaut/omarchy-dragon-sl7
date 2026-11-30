@@ -22,19 +22,29 @@
  * tool cannot light it. The optional IR_GAIN_ANALOG / IR_GAIN_DIGITAL
  * settings change the gains only; exposure and frame length are not settable.
  *
+ * Failing closed. Before a session streams, ir_emitter_gate() requires the
+ * sensor's bound driver to be the safety-revised vd55g (see ir_trust.c), except
+ * on the linux-sl7 kernel, whose own driver holds the timing and which the
+ * bridge has always run on as it is. pre_stream then returns 0 only when the
+ * emitter is lit within Windows' timing or led_mode is verified none (or the
+ * control does not exist); when it cannot say so, the session is refused.
+ *
  * The sensor subdev node is opened for each call (no descriptor is kept); the
  * unit already allows the video4linux char devices.
  */
 #define _GNU_SOURCE
 #include "ir_emitter.h"
 #include "ir_common.h"
+#include "ir_trust.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -45,6 +55,9 @@
  * minutes and /run is cleared at boot. */
 #define HANDS_OFF_FILE "/run/sl7-ir-bridge.hands-off"
 #define HANDS_OFF_MAX_AGE_S 120
+
+#define SYSFS_ROOT "/sys"
+#define MODULES_ROOT "/usr/lib/modules"
 
 static int emitter_on = 1;
 static int session_hands_off;
@@ -112,6 +125,53 @@ static int led_mode_set(int fd, int value, int32_t *applied)
 	return ctrl_set(fd, V4L2_CID_FLASH_LED_MODE, value, 0, "led_mode", applied);
 }
 
+/* led_mode to none, verified by the read-back. 0 when it is dark or the control
+ * does not exist (no strobe to arm); negative when darkness cannot be
+ * confirmed. */
+static int emitter_disarm(int fd)
+{
+	int32_t mode = -1;
+	int rc = led_mode_set(fd, V4L2_FLASH_LED_MODE_NONE, &mode);
+
+	if (rc == -ENOENT)
+		return 0;
+	if (rc < 0)
+		return rc;
+	return mode == V4L2_FLASH_LED_MODE_NONE ? 0 : -EIO;
+}
+
+int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
+{
+	static int denied_logged;
+	struct utsname u;
+	struct stat st;
+	int rc;
+
+	why[0] = '\0';
+	if (uname(&u) == 0 && ir_is_linux_sl7(MODULES_ROOT, u.release)) {
+		ir_log(IR_LOG_DEBUG, "emitter gate: kernel %s is linux-sl7, its own vd55g holds the timing; driver not checked",
+		       u.release);
+		denied_logged = 0;
+		return 0;
+	}
+	if (c->sensor_node[0] == '\0' || stat(c->sensor_node, &st) < 0 || !S_ISCHR(st.st_mode)) {
+		snprintf(why, why_len, "cannot stat the IR sensor node \"%s\"", c->sensor_node);
+		rc = -ENODEV;
+	} else {
+		rc = ir_sensor_driver_check(SYSFS_ROOT, st.st_rdev, why, why_len);
+	}
+	if (rc < 0) {
+		ir_log(denied_logged ? IR_LOG_DEBUG : IR_LOG_ERR,
+		       "IR sensor %s: %s; emitter not armed, IR session refused", c->sensor_node, why);
+		denied_logged = 1;
+		return rc;
+	}
+	denied_logged = 0;
+	ir_log(IR_LOG_INFO, "emitter gate: sensor bound to the safety-revised vd55g (revision >= %d)",
+	       IR_MIN_SAFETY_REV);
+	return 0;
+}
+
 int ir_emitter_configure(const char *setting)
 {
 	emitter_on = 1;
@@ -144,13 +204,18 @@ int ir_emitter_pre_stream(struct ir_camss *c)
 	fd = open(c->sensor_node, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
 		rc = -errno;
-		ir_log(IR_LOG_WARN, "emitter: open %s: %s", c->sensor_node, strerror(errno));
+		/* led_mode may be latched at flash from an earlier tool: do not stream */
+		ir_log(IR_LOG_ERR, "emitter: open %s: %s; led_mode cannot be checked, refusing the session",
+		       c->sensor_node, strerror(errno));
 		return rc;
 	}
 	if (!emitter_on) {
-		rc = led_mode_set(fd, V4L2_FLASH_LED_MODE_NONE, &mode);
+		rc = emitter_disarm(fd);
 		close(fd);
-		return rc == -ENOENT ? 0 : rc;
+		if (rc < 0)
+			ir_log(IR_LOG_ERR, "emitter: led_mode=none on %s not confirmed (%s), refusing the session",
+			       c->sensor_node, strerror(-rc));
+		return rc;
 	}
 
 	/* The kernel raises or lowers whatever does not fit Windows' limits; the
@@ -159,8 +224,7 @@ int ir_emitter_pre_stream(struct ir_camss *c)
 	rc = ctrl_set(fd, V4L2_CID_VBLANK, IR_WIN_FRAME_LENGTH - (int)c->height, 0, "vblank", &vblank);
 	if (rc == -ENOENT) {
 		ir_log(IR_LOG_WARN, "emitter: no vblank control on %s, running unlit", c->sensor_node);
-		close(fd);
-		return 0;
+		goto unlit;
 	}
 	if (rc < 0)
 		goto unlit;
@@ -185,7 +249,6 @@ int ir_emitter_pre_stream(struct ir_camss *c)
 		ir_log(IR_LOG_WARN,
 		       "emitter: sensor reads back exposure %d, frame length %d, auto exposure %d; not Windows' timing, running unlit",
 		       expo, vblank + (int)c->height, aeauto);
-		rc = -EIO;
 		goto unlit;
 	}
 	rc = led_mode_set(fd, V4L2_FLASH_LED_MODE_FLASH, &mode);
@@ -200,9 +263,7 @@ int ir_emitter_pre_stream(struct ir_camss *c)
 		goto unlit;
 	if (mode != V4L2_FLASH_LED_MODE_FLASH) {
 		ir_log(IR_LOG_WARN, "emitter: led_mode reads back %d, running unlit", mode);
-		led_mode_set(fd, V4L2_FLASH_LED_MODE_NONE, &mode);
-		close(fd);
-		return -EIO;
+		goto unlit;
 	}
 	close(fd);
 	ir_log(IR_LOG_INFO,
@@ -211,11 +272,18 @@ int ir_emitter_pre_stream(struct ir_camss *c)
 	       IR_WIN_FRAME_LENGTH, again, dgain, aeauto);
 	return 0;
 unlit:
-	/* Could not set the Windows values: do not light the emitter on a guess. */
-	led_mode_set(fd, V4L2_FLASH_LED_MODE_NONE, &mode);
+	/* Could not set the Windows values: do not light the emitter on a guess,
+	 * and do not stream unless led_mode is confirmed none. */
+	rc = emitter_disarm(fd);
 	close(fd);
+	if (rc < 0) {
+		ir_log(IR_LOG_ERR,
+		       "emitter: led_mode=none on %s not confirmed (%s) after Windows' settings failed; refusing the session",
+		       c->sensor_node, strerror(-rc));
+		return rc;
+	}
 	ir_log(IR_LOG_WARN, "emitter: could not apply Windows' sensor settings, session runs unlit");
-	return rc;
+	return 0;
 }
 
 void ir_emitter_post_stream(struct ir_camss *c)
@@ -227,14 +295,14 @@ void ir_emitter_post_stream(struct ir_camss *c)
 		return;
 	fd = open(c->sensor_node, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
-		ir_log(IR_LOG_WARN, "emitter: open %s to switch led_mode off: %s", c->sensor_node,
+		ir_log(IR_LOG_ERR, "emitter: open %s to switch led_mode off: %s", c->sensor_node,
 		       strerror(errno));
 		return;
 	}
 	rc = led_mode_set(fd, V4L2_FLASH_LED_MODE_NONE, &mode);
 	close(fd);
 	if (rc < 0 && rc != -ENOENT)
-		ir_log(IR_LOG_WARN, "emitter: led_mode=none on %s failed: %s", c->sensor_node,
+		ir_log(IR_LOG_ERR, "emitter: led_mode=none on %s failed: %s", c->sensor_node,
 		       strerror(-rc));
 	else if (rc == 0 && mode != V4L2_FLASH_LED_MODE_NONE)
 		ir_log(IR_LOG_WARN, "emitter: led_mode reads back %d after switching off", mode);

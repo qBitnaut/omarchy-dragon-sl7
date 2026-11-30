@@ -73,6 +73,10 @@
  * VIDIOC_S_FMT): it may be feeding the consumers its own frames. Written with
  * the holders; read by sl7-doctor and omarchy-sl7-faceunlock. */
 #define FOREIGN_STATE_FILE "/run/sl7-ir-bridge/foreign-writer"
+/* The sensor's bound driver is not the safety-revised vd55g (and the kernel is
+ * not linux-sl7): sessions are refused, the emitter is never armed. Holds the
+ * reason; read by sl7-doctor. Removed when a session passes the gate. */
+#define UNTRUSTED_STATE_FILE "/run/sl7-ir-bridge/untrusted-driver"
 
 struct bridge {
 	int lb_fd;
@@ -292,18 +296,48 @@ static void session_stop(struct bridge *b, const char *reason)
 	       (unsigned long long)b->dropped);
 }
 
+static void untrusted_note(const char *why)
+{
+	FILE *f = fopen(UNTRUSTED_STATE_FILE, "we");
+
+	if (!f) {
+		ir_log(IR_LOG_WARN, "cannot write %s: %s", UNTRUSTED_STATE_FILE, strerror(errno));
+		return;
+	}
+	fchmod(fileno(f), 0644);
+	fprintf(f, "since=%lld\nreason=%s\n", (long long)time(NULL), why);
+	fclose(f);
+}
+
 static int session_start(struct bridge *b)
 {
+	char why[200];
 	int rc;
 
 	ir_camss_init(&b->cam);
 	rc = ir_camss_open(&b->cam, IR_WIDTH, IR_HEIGHT);
 	if (rc < 0)
 		return rc;
+	/* Gate first, before anything is armed or streamed: the sensor must be
+	 * bound to the safety-revised vd55g (not checked on linux-sl7). A refused
+	 * session never touches led_mode. */
+	rc = ir_emitter_gate(&b->cam, why, sizeof(why));
+	if (rc < 0) {
+		untrusted_note(why);
+		ir_camss_close(&b->cam);
+		return rc;
+	}
+	unlink(UNTRUSTED_STATE_FILE);
 	/* Emitter: Windows' sensor settings and led_mode=flash after the links and
-	 * formats, before STREAMON (it latches when the stream starts). A failure
-	 * is logged and the session runs unlit. */
-	ir_emitter_pre_stream(&b->cam);
+	 * formats, before STREAMON (it latches when the stream starts). Success
+	 * means lit within Windows' timing or led_mode confirmed none; a failure
+	 * means that cannot be said, and the session is refused. */
+	rc = ir_emitter_pre_stream(&b->cam);
+	if (rc < 0) {
+		ir_emitter_post_stream(&b->cam);
+		ir_camss_close(&b->cam);
+		return rc;
+	}
 	rc = ir_camss_start(&b->cam);
 	if (rc < 0) {
 		ir_emitter_post_stream(&b->cam);
@@ -553,6 +587,7 @@ static int run_daemon(void)
 		return 1;
 	unlink(BUSY_STATE_FILE);
 	unlink(FOREIGN_STATE_FILE);
+	unlink(UNTRUSTED_STATE_FILE);
 	ir_camss_release_stale();
 	ir_log(IR_LOG_INFO, "sl7-ir-bridge %s idle on %s (stop grace %lld ms, session cap %lld ms)",
 	       VERSION, b.lb_path, (long long)b.grace_ms, (long long)b.session_max_ms);

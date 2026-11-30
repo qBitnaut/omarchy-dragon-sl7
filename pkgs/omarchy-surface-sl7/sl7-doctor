@@ -566,5 +566,51 @@ if [[ -x ${SL7_IR_BRIDGE_BIN:-/usr/bin/sl7-ir-bridge} ]]; then
   fi
 fi
 
+# BEGIN ir-gate
+# Mirrors the sl7-ir-bridge emitter gate (warn only: the bridge itself refuses
+# the session). No udev or node-mode check: a root-only sensor node was tried
+# and breaks libcamera on the shared media device. On any kernel except linux-sl7 the bridge lights the emitter
+# only behind the safety-revised vd55g of omarchy-sl7-camera-dkms: bound to the
+# sensor, with /sys/module/vd55g/parameters/omarchy_sl7_ir_safety >= 1. On
+# linux-sl7 (pkgbase, the same test as the dt-provenance block) the bridge does
+# not check the driver and neither does this block.
+ig_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
+ig_sys=${OMARCHY_SL7_SYSFS:-/sys}
+ig_v4l=${OMARCHY_SL7_V4L_SYSFS:-/sys/class/video4linux}
+ig_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/omarchy-sl7,dtbs-version}
+ig_bridge=${SL7_IR_BRIDGE_BIN:-/usr/bin/sl7-ir-bridge}
+ig_untrusted=${SL7_IR_BRIDGE_UNTRUSTED:-/run/sl7-ir-bridge/untrusted-driver}
+if grep -qx linux-sl7 "$ig_modules/$kernel/pkgbase" 2>/dev/null; then
+  printf 'INFO  IR emitter gate: linux-sl7 (%s), the bridge does not check the vd55g driver; not checked here either\n' "$kernel"
+else
+  ig_variant=0
+  [[ $(tr -d '\0' <"$ig_marker" 2>/dev/null) == *+camera-dkms ]] && ig_variant=1
+  ig_sensor=
+  for ig_n in "$ig_v4l"/v4l-subdev*; do
+    [[ -r $ig_n/name ]] || continue
+    [[ $(<"$ig_n/name") == vd55g* ]] && ig_sensor=${ig_n##*/}
+  done
+  if ((ig_variant)) || [[ -n $ig_sensor ]]; then
+    if compgen -G "$ig_sys/bus/i2c/drivers/vd55g/*-0010" >/dev/null; then
+      ig_rev=$(cat "$ig_sys/module/vd55g/parameters/omarchy_sl7_ir_safety" 2>/dev/null)
+      if [[ $ig_rev =~ ^[0-9]+$ ]] && ((ig_rev >= 1)); then
+        pass "IR sensor bound to the safety-revised vd55g (safety revision $ig_rev)"
+      else
+        warn "IR sensor is bound to vd55g, but it has no safety revision >= 1 (omarchy_sl7_ir_safety: ${ig_rev:-missing}); sl7-ir-bridge will refuse IR sessions, face unlock falls back to the password. Is omarchy-sl7-camera-dkms built for $kernel?"
+      fi
+    elif ((ig_variant)); then
+      warn "the camera device tree is active (+camera-dkms) but no vd55g driver is bound at CCI0 0x10; sl7-ir-bridge will refuse IR sessions (modinfo -n vd55g; dkms status)"
+    else
+      warn "an IR sensor subdevice ($ig_sensor) exists but the safety-revised vd55g driver is not bound at CCI0 0x10; sl7-ir-bridge will refuse IR sessions"
+    fi
+  fi
+  if [[ -x $ig_bridge ]]; then
+    if [[ -r $ig_untrusted ]]; then
+      warn "sl7-ir-bridge refused an IR session: $(sed -n 's/^reason=//p' "$ig_untrusted")"
+    fi
+  fi
+fi
+# END ir-gate
+
 ((fails == 0)) && echo "sl7-doctor: all checks passed" || echo "sl7-doctor: $fails check(s) failed"
 ((fails == 0))
