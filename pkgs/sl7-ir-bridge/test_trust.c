@@ -253,6 +253,8 @@ static void kernel(const char *rel, const char *content)
 
 static void test_linux_sl7(void)
 {
+	char how[256];
+
 	fresh();
 	kernel("7.2.15-sl7", "linux-sl7\n");
 	kernel("7.2.15-sl7-nonl", "linux-sl7");
@@ -261,18 +263,55 @@ static void test_linux_sl7(void)
 	kernel("7.3.6-3-omarchy", "xlinux-sl7\n");
 	kernel("7.3.6-4-omarchy", "");
 	kernel("7.3.6-5-omarchy", NULL);
-	CHECK(ir_is_linux_sl7(root, "7.2.15-sl7") == 1);
-	CHECK(ir_is_linux_sl7(root, "7.2.15-sl7-nonl") == 1);
-	CHECK(ir_is_linux_sl7(root, "7.3.6-1-omarchy") == 0);
-	CHECK(ir_is_linux_sl7(root, "7.3.6-2-omarchy") == 0);
-	CHECK(ir_is_linux_sl7(root, "7.3.6-3-omarchy") == 0);
-	CHECK(ir_is_linux_sl7(root, "7.3.6-4-omarchy") == 0);
-	CHECK(ir_is_linux_sl7(root, "7.3.6-5-omarchy") == 0);
-	CHECK(ir_is_linux_sl7(root, "no-such-kernel") == 0);
-	CHECK(ir_is_linux_sl7(root, "") == 0);
-	CHECK(ir_is_linux_sl7(root, "../7.2.15-sl7") == 0);
-	CHECK(ir_is_linux_sl7(NULL, "7.2.15-sl7") == 0);
-	CHECK(ir_is_linux_sl7(root, NULL) == 0);
+	CHECK(ir_is_linux_sl7(root, "7.2.15-sl7", how, sizeof(how)) == 1);
+	CHECK(strstr(how, "pkgbase is linux-sl7"));
+	CHECK(ir_is_linux_sl7(root, "7.2.15-sl7-nonl", how, sizeof(how)) == 1);
+	CHECK(ir_is_linux_sl7(root, "7.3.6-1-omarchy", how, sizeof(how)) == 0);
+	CHECK(strstr(how, "pkgbase says \"linux-omarchy\""));
+	CHECK(ir_is_linux_sl7(root, "7.3.6-2-omarchy", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "7.3.6-3-omarchy", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "7.3.6-4-omarchy", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "7.3.6-5-omarchy", how, sizeof(how)) == 0);
+	CHECK(strstr(how, "unreadable") && strstr(how, "not linux-sl7's form"));
+	CHECK(ir_is_linux_sl7(root, "no-such-kernel", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "../7.2.15-sl7", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(NULL, "7.2.15-sl7", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, NULL, how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7(root, "7.2.15-sl7", NULL, 0) == 1);
+
+	/* pkgbase unreadable (ProtectKernelModules=yes hides /usr/lib/modules):
+	 * the release decides. The real laptop case first. */
+	CHECK(ir_is_linux_sl7("/nonexistent-modules-root", "7.2.15-31-sl7-ARCH", how, sizeof(how)) == 1);
+	CHECK(strstr(how, "linux-sl7's form") && strstr(how, "pkgbase unreadable"));
+	CHECK(ir_is_linux_sl7(root, "7.2.15-31-sl7-ARCH", how, sizeof(how)) == 1); /* dir present, no file */
+	CHECK(ir_is_linux_sl7("/nonexistent-modules-root", "7.2.15-31-sl7-ARCH", NULL, 0) == 1);
+	CHECK(ir_is_linux_sl7("/nonexistent-modules-root", "7.2.15-sl7", how, sizeof(how)) == 0);
+	CHECK(strstr(how, "unreadable") && strstr(how, "No such file"));
+	CHECK(ir_is_linux_sl7("/nonexistent-modules-root", "7.3.6-4-omarchy", how, sizeof(how)) == 0);
+	CHECK(ir_is_linux_sl7("/nonexistent-modules-root", "7.2.15-4-omarchy", how, sizeof(how)) == 0);
+	/* a readable pkgbase is final even when the release looks like linux-sl7 */
+	kernel("7.2.15-31-sl7-ARCH", "linux-omarchy\n");
+	CHECK(ir_is_linux_sl7(root, "7.2.15-31-sl7-ARCH", how, sizeof(how)) == 0);
+	CHECK(strstr(how, "pkgbase says \"linux-omarchy\""));
+
+	/* release shape */
+	CHECK(ir_release_is_linux_sl7("7.2.15-31-sl7-ARCH") == 1);
+	CHECK(ir_release_is_linux_sl7("7.2.15-1-sl7-ARCH") == 1);
+	CHECK(ir_release_is_linux_sl7("7.3.0-rc1-2-sl7-ARCH") == 1);
+	CHECK(ir_release_is_linux_sl7("7.2.15-sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15--sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15-31-sl7") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15-31-sl7-extra-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15-31-xsl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("-31-sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("-sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15-4-omarchy") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15-31-sl7-ARCH ") == 0);
+	CHECK(ir_release_is_linux_sl7("7.2.15/../31-sl7-ARCH") == 0);
+	CHECK(ir_release_is_linux_sl7("") == 0);
+	CHECK(ir_release_is_linux_sl7(NULL) == 0);
 	drop();
 }
 

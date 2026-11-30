@@ -31,7 +31,12 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes
 ProtectKernelTunables=yes
-ProtectKernelModules=yes
+# ProtectKernelModules=no on purpose: =yes makes /usr/lib/modules inaccessible,
+# and ir_trust.c reads /usr/lib/modules/<release>/pkgbase to recognise
+# linux-sl7. That broke face unlock on linux-sl7 (pkgrel 10). Loading modules
+# stays impossible: the bounding set has no CAP_SYS_MODULE and the syscall
+# filter below drops @module through @privileged. test_unit.sh guards this.
+ProtectKernelModules=no
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
