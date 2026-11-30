@@ -21,6 +21,7 @@ test_trust: test_trust.c ir_trust.c ir_trust.h
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ test_trust.c ir_trust.c
 
 check: test_repack test_trust
+	sh ./test_unit.sh
 	./test_repack
 	./test_trust
 

@@ -39,6 +39,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/videodev2.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,12 +146,16 @@ int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
 	static int denied_logged;
 	struct utsname u;
 	struct stat st;
+	char how[PATH_MAX + 160];
 	int rc;
 
 	why[0] = '\0';
-	if (uname(&u) == 0 && ir_is_linux_sl7(MODULES_ROOT, u.release)) {
-		ir_log(IR_LOG_DEBUG, "emitter gate: kernel %s is linux-sl7, its own vd55g holds the timing; driver not checked",
-		       u.release);
+	how[0] = '\0';
+	if (uname(&u) != 0) {
+		snprintf(how, sizeof(how), "uname failed: %s", strerror(errno));
+	} else if (ir_is_linux_sl7(MODULES_ROOT, u.release, how, sizeof(how))) {
+		ir_log(IR_LOG_DEBUG, "emitter gate: kernel %s is linux-sl7 (%s), its own vd55g holds the timing; driver not checked",
+		       u.release, how);
 		denied_logged = 0;
 		return 0;
 	}
@@ -162,7 +167,8 @@ int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
 	}
 	if (rc < 0) {
 		ir_log(denied_logged ? IR_LOG_DEBUG : IR_LOG_ERR,
-		       "IR sensor %s: %s; emitter not armed, IR session refused", c->sensor_node, why);
+		       "IR sensor %s: %s; kernel not recognised as linux-sl7 (%s); emitter not armed, IR session refused",
+		       c->sensor_node, why, how);
 		denied_logged = 1;
 		return rc;
 	}

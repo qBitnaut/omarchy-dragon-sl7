@@ -211,8 +211,22 @@ falls back to the password, as with any IR failure. The refusal is retried with 
 **linux-sl7 is the one explicit exception.** Its own `vd55g` has the timing caps (patch 0098)
 but not the revision parameter, and the bridge has always run on it as is. The gate recognises it
 by `/usr/lib/modules/<uname -r>/pkgbase` containing exactly `linux-sl7` (the same file
-`sl7-doctor` uses for "running kernel is linux-sl7"). A missing or different `pkgbase` means the
-gate applies. On linux-sl7 the driver is not checked and behaviour is as before.
+`sl7-doctor` uses for "running kernel is linux-sl7"). If that file is readable its content is
+final: anything but `linux-sl7` means the gate applies. If it cannot be opened (missing, or
+hidden by a sandbox), the utsname release is the fallback, and only its exact linux-sl7 form
+counts: `<version>-<pkgrel>-sl7-ARCH`, e.g. `7.2.15-31-sl7-ARCH` (`ir_release_is_linux_sl7()`).
+Anything else means the gate applies. On linux-sl7 the driver is not checked and behaviour is
+as before. A refusal logs why the kernel was not recognised, e.g. `kernel not recognised as
+linux-sl7 (pkgbase /usr/lib/modules/.../pkgbase unreadable (No such file or directory) and
+release ... is not linux-sl7's form)`.
+
+pkgrel 10 regression, fixed in 11: the unit had `ProtectKernelModules=yes`, which makes
+`/usr/lib/modules` inaccessible inside the service, so `pkgbase` could not be read, linux-sl7 was
+not recognised and the gate refused the session on linux-sl7 ("vd55g has no
+omarchy_sl7_ir_safety parameter ... IR session refused"). The unit now has
+`ProtectKernelModules=no` (modules cannot be loaded anyway: no `CAP_SYS_MODULE`, and `@privileged`
+is filtered), the release fallback is in place, and `test_unit.sh` (run by `make check`) fails if
+a sandbox directive hides a path the bridge reads.
 
 The gate does not cover only the line that writes `led_mode`. Whatever happens after it also
 fails closed, on every kernel including linux-sl7:
@@ -227,7 +241,8 @@ fails closed, on every kernel including linux-sl7:
 
 `make check` runs `test_trust.c`, which builds fixture sysfs and modules trees in a temporary
 directory (trusted, revision 0, malformed or missing parameter, `vd55g0`, wrong module, no
-module link, another bus, unbound, dangling link, and the `pkgbase` cases for linux-sl7).
+module link, another bus, unbound, dangling link, and the `pkgbase` cases for linux-sl7,
+including an unreadable `pkgbase` with the release fallback).
 
 Laptop validation (linux-sl7 must behave exactly as before). One command at a time; the first
 four only read:
@@ -253,7 +268,8 @@ Root with only `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` (to read other users' 
 for the EBUSY report; the syscall filter still has no `ptrace`, and `open_by_handle_at` is denied),
 `NoNewPrivileges`, `DevicePolicy=closed` with
 `DeviceAllow` for `char-media` and `char-video4linux` only, `ProtectSystem=strict`,
-`ProtectHome`, `PrivateTmp`, `PrivateNetwork`, the kernel and clock protections,
+`ProtectHome`, `PrivateTmp`, `PrivateNetwork`, the kernel and clock protections (except
+`ProtectKernelModules`, which would hide `/usr/lib/modules`, see the gate above),
 `MemoryDenyWriteExecute`, a `@system-service` syscall filter without `@privileged`
 and `@resources`, `MemoryMax=64M`, and a `RuntimeDirectory` (`/run/sl7-ir-bridge`) for the EBUSY
 flag file. `ProtectProc=invisible` is gone (it hid the processes it must inspect). `systemd-analyze

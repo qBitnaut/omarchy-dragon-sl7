@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,25 +37,90 @@ static int has_suffix(const char *s, const char *suffix)
 	return ls >= lx && !strcmp(s + ls - lx, suffix);
 }
 
-int ir_is_linux_sl7(const char *modules_root, const char *release)
+/* linux-sl7's release is "<upstream>-<pkgrel>-sl7-ARCH": the PKGBUILD writes
+ * localversion "-<pkgrel>" and "-sl7" (pkgbase minus "linux") and config.alarm
+ * has CONFIG_LOCALVERSION="-ARCH". Anything else, e.g. "-sl7-extra-ARCH" or
+ * "-omarchy", does not match. */
+int ir_release_is_linux_sl7(const char *release)
+{
+	static const char tail[] = "-sl7-ARCH";
+	size_t len, i, d;
+
+	if (!release)
+		return 0;
+	len = strlen(release);
+	if (len <= sizeof(tail) - 1 || strcmp(release + len - (sizeof(tail) - 1), tail))
+		return 0;
+	len -= sizeof(tail) - 1;
+	for (d = 0; d < len && release[len - 1 - d] >= '0' && release[len - 1 - d] <= '9'; d++)
+		;
+	if (d == 0 || d >= len || release[len - 1 - d] != '-')
+		return 0;
+	len -= d + 1;
+	if (release[0] < '0' || release[0] > '9')
+		return 0;
+	for (i = 0; i < len; i++) {
+		char c = release[i];
+
+		if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		      c == '.' || c == '_' || c == '+' || c == '~' || c == '-'))
+			return 0;
+	}
+	return 1;
+}
+
+static void note(char *how, size_t how_len, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+
+static void note(char *how, size_t how_len, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (!how || !how_len)
+		return;
+	va_start(ap, fmt);
+	vsnprintf(how, how_len, fmt, ap);
+	va_end(ap);
+}
+
+int ir_is_linux_sl7(const char *modules_root, const char *release, char *how, size_t how_len)
 {
 	char path[PATH_MAX], line[64];
 	FILE *f;
-	int is = 0;
+	int err;
 
-	if (!modules_root || !release || !*release || strchr(release, '/'))
+	if (!modules_root || !release || !*release || strchr(release, '/')) {
+		note(how, how_len, "no usable kernel release");
 		return 0;
-	if (snprintf(path, sizeof(path), "%s/%s/pkgbase", modules_root, release) >= (int)sizeof(path))
-		return 0;
-	f = fopen(path, "re");
-	if (!f)
-		return 0;
-	if (fgets(line, sizeof(line), f)) {
-		line[strcspn(line, "\n")] = '\0';
-		is = !strcmp(line, "linux-sl7");
 	}
-	fclose(f);
-	return is;
+	if (snprintf(path, sizeof(path), "%s/%s/pkgbase", modules_root, release) >= (int)sizeof(path)) {
+		note(how, how_len, "pkgbase path too long");
+		return 0;
+	}
+	f = fopen(path, "re");
+	if (f) {
+		line[0] = '\0';
+		if (fgets(line, sizeof(line), f))
+			line[strcspn(line, "\n")] = '\0';
+		fclose(f);
+		/* Readable: the package's own word is final either way. */
+		if (!strcmp(line, "linux-sl7")) {
+			note(how, how_len, "pkgbase is linux-sl7");
+			return 1;
+		}
+		note(how, how_len, "pkgbase says \"%s\", not linux-sl7", line);
+		return 0;
+	}
+	/* Unreadable (a sandbox may hide /usr/lib/modules): fall back to the
+	 * release string, which the running kernel itself reports. */
+	err = errno;
+	if (ir_release_is_linux_sl7(release)) {
+		note(how, how_len, "release %s has linux-sl7's form; pkgbase unreadable: %s", release,
+		     strerror(err));
+		return 1;
+	}
+	note(how, how_len, "pkgbase %s unreadable (%s) and release %s is not linux-sl7's form", path,
+	     strerror(err), release);
+	return 0;
 }
 
 static int read_rev(const char *path, long *rev)
