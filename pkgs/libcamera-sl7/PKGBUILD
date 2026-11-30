@@ -5,9 +5,10 @@
 # Carl Smedstad) with a camera sensor helper for the OV02C10 front camera
 # (0001-...), without which the software ISP cannot run AGC for that sensor, and
 # three software ISP fixes for it (0002-0004), a pipeline handler patch that
-# hides the VD55G0 infrared camera (0005), and two software ISP fixes for the
-# green cast in bright scenes (0006, 0007). Differences from the ALARM package:
-#   - pkgrel 4.6 sorts above ALARM's 4 and the previous 4.4/4.5, so the
+# hides the VD55G0 infrared camera (0005), two software ISP fixes for the
+# green cast in bright scenes (0006, 0007), and a software ISP AGC change that
+# lengthens the frame in dim light (0008). Differences from the ALARM package:
+#   - pkgrel 4.7 sorts above ALARM's 4 and the previous 4.4 to 4.6, so the
 #     omarchy-sl7 repository wins
 #   - 0001-ipa-libipa-camera_sensor_helper-add-ov02c10.patch
 #   - 0002-ipa-simple-agc-converge-quickly-after-stream-start.patch
@@ -16,6 +17,9 @@
 #   - 0005-pipeline-simple-ignore-the-vd55g-infrared-sensor.patch
 #   - 0006-ipa-simple-awb-exclude-clipped-pixels-from-grey-world.patch
 #   - 0007-ipa-simple-agc-lower-exposure-when-blocks-clip.patch (needs 0006)
+#   - 0008-ipa-simple-agc-lengthen-the-frame-in-low-light-by-raising-vblank.patch
+#     (needs 0002 and 0007; to drop it, remove it from source, sha256sums,
+#     prepare() and .SRCINFO)
 #   - -Dwerror=false: ALARM's GCC 16 reports a false -Warray-bounds in libcamera's
 #     logger (std::make_shared<LogOutput>) that libcamera's -Werror turns fatal
 #   - no libcamera-docs package (documentation disabled: it needs TeX Live),
@@ -35,7 +39,7 @@ pkgname=(
   python-libcamera
 )
 pkgver=0.7.2
-pkgrel=4.6
+pkgrel=4.7
 pkgdesc="A complex camera support library for Linux, Android, and ChromeOS"
 arch=(aarch64)
 url="https://libcamera.org/"
@@ -77,6 +81,7 @@ source=(
   "0005-pipeline-simple-ignore-the-vd55g-infrared-sensor.patch"
   "0006-ipa-simple-awb-exclude-clipped-pixels-from-grey-world.patch"
   "0007-ipa-simple-agc-lower-exposure-when-blocks-clip.patch"
+  "0008-ipa-simple-agc-lengthen-the-frame-in-low-light-by-raising-vblank.patch"
 )
 sha256sums=('SKIP'
             '8e8b99ff804ffd75d9bbc845dd4616edf0e0cea7c0eb175e47583b8488f33368'
@@ -86,7 +91,8 @@ sha256sums=('SKIP'
             'efe0c1ca05644f1884cca210e292374b5e9a21cd3b5ae5af466b2a51041eda45'
             'c5dac90d6a328c5f80170fe4e26d2741b3173b31dd8034388d7460a96cc94507'
             'dd3a908f2d495cd8d45caf45a6031dac69b931495e35ce2ed692f4eeebca6097'
-            '5b9824a2e0ce9d68ae0c03605c489a366e5b31a2a785650fe900bb305ce65f4f')
+            '5b9824a2e0ce9d68ae0c03605c489a366e5b31a2a785650fe900bb305ce65f4f'
+            '663c8dbd02406aede7e7ea9f3210b4ab3907f52481ec0015accd35fd6a2b8087')
 
 _pick() {
   local p="$1" f d; shift
@@ -108,6 +114,7 @@ prepare() {
   patch -Np1 < ../0005-pipeline-simple-ignore-the-vd55g-infrared-sensor.patch
   patch -Np1 < ../0006-ipa-simple-awb-exclude-clipped-pixels-from-grey-world.patch
   patch -Np1 < ../0007-ipa-simple-agc-lower-exposure-when-blocks-clip.patch
+  patch -Np1 < ../0008-ipa-simple-agc-lengthen-the-frame-in-low-light-by-raising-vblank.patch
 
   # add version, so that utils/gen-version.sh may rely on it
   printf "%s\n" "$pkgver" > .tarball-version
