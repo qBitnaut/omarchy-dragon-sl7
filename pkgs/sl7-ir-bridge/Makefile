@@ -23,7 +23,6 @@ test_trust: test_trust.c ir_trust.c ir_trust.h
 check: test_repack test_trust
 	./test_repack
 	./test_trust
-	bash ./test_udev_rules.sh
 
 install: sl7-ir-bridge
 	install -Dm755 sl7-ir-bridge $(DESTDIR)$(PREFIX)/bin/sl7-ir-bridge

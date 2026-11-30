@@ -568,7 +568,8 @@ fi
 
 # BEGIN ir-gate
 # Mirrors the sl7-ir-bridge emitter gate (warn only: the bridge itself refuses
-# the session). On any kernel except linux-sl7 the bridge lights the emitter
+# the session). No udev or node-mode check: a root-only sensor node was tried
+# and breaks libcamera on the shared media device. On any kernel except linux-sl7 the bridge lights the emitter
 # only behind the safety-revised vd55g of omarchy-sl7-camera-dkms: bound to the
 # sensor, with /sys/module/vd55g/parameters/omarchy_sl7_ir_safety >= 1. On
 # linux-sl7 (pkgbase, the same test as the dt-provenance block) the bridge does
@@ -577,11 +578,8 @@ ig_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
 ig_sys=${OMARCHY_SL7_SYSFS:-/sys}
 ig_v4l=${OMARCHY_SL7_V4L_SYSFS:-/sys/class/video4linux}
 ig_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/omarchy-sl7,dtbs-version}
-ig_rules=${OMARCHY_SL7_UDEV_RULES:-/usr/lib/udev/rules.d}
-ig_dev=${OMARCHY_SL7_DEV:-/dev}
 ig_bridge=${SL7_IR_BRIDGE_BIN:-/usr/bin/sl7-ir-bridge}
 ig_untrusted=${SL7_IR_BRIDGE_UNTRUSTED:-/run/sl7-ir-bridge/untrusted-driver}
-ig_stat=${OMARCHY_SL7_STAT:-stat}
 if grep -qx linux-sl7 "$ig_modules/$kernel/pkgbase" 2>/dev/null; then
   printf 'INFO  IR emitter gate: linux-sl7 (%s), the bridge does not check the vd55g driver; not checked here either\n' "$kernel"
 else
@@ -607,19 +605,6 @@ else
     fi
   fi
   if [[ -x $ig_bridge ]]; then
-    if [[ -e $ig_rules/72-sl7-ir-bridge-sensor.rules ]]; then
-      pass "udev rule 72-sl7-ir-bridge-sensor.rules is installed"
-    else
-      warn "udev rule 72-sl7-ir-bridge-sensor.rules is missing: the IR sensor node is not root-only (reinstall sl7-ir-bridge)"
-    fi
-    if [[ -n $ig_sensor ]]; then
-      ig_mode=$("$ig_stat" -c '%a %U' "$ig_dev/$ig_sensor" 2>/dev/null)
-      if [[ $ig_mode == "600 root" ]]; then
-        pass "IR sensor node $ig_dev/$ig_sensor is root-only (0600)"
-      else
-        warn "IR sensor node $ig_dev/$ig_sensor is '${ig_mode:-unreadable}', expected '600 root': another user can arm the emitter (udev rule 72 not applied? reboot or: sudo udevadm trigger -s video4linux)"
-      fi
-    fi
     if [[ -r $ig_untrusted ]]; then
       warn "sl7-ir-bridge refused an IR session: $(sed -n 's/^reason=//p' "$ig_untrusted")"
     fi

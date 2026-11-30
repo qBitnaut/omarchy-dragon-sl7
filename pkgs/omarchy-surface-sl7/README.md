@@ -652,11 +652,10 @@ recognised by `/usr/lib/modules/<release>/pkgbase`. `sl7-doctor` mirrors this, w
 - linux-sl7: one `INFO` line, nothing else is checked;
 - any other kernel, with the camera device tree active (marker ends `+camera-dkms`) or an IR
   sensor subdevice present: `vd55g` bound at CCI0 `0x10` and the safety revision >= 1;
-- with `sl7-ir-bridge` installed: `72-sl7-ir-bridge-sensor.rules` is present, the sensor
-  subdevice node is `600 root`, and `/run/sl7-ir-bridge/untrusted-driver` (the bridge refused a
+- with `sl7-ir-bridge` installed: `/run/sl7-ir-bridge/untrusted-driver` (the bridge refused a
   session) is absent.
 
-Read-only checks on the laptop, one at a time: `sl7-doctor | grep -i -E 'IR|vd55g|udev rule'`,
+Read-only checks on the laptop, one at a time: `sl7-doctor | grep -i -E 'IR|vd55g'`,
 then `cat /usr/lib/modules/$(uname -r)/pkgbase`, then `ls /run/sl7-ir-bridge/`.
 `tests/doctor-provenance.sh` covers the cases with fixture trees.
 

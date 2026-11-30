@@ -19,7 +19,6 @@ picture), and it needs media links and pad formats set first.
 | `/usr/lib/modules-load.d/sl7-ir-bridge.conf` | loads `v4l2loopback` at boot |
 | `/usr/lib/modprobe.d/sl7-ir-bridge.conf` | `devices=1 video_nr=42 card_label="SL7 IR Camera" exclusive_caps=1 max_buffers=4` (override in `/etc/modprobe.d/`) |
 | `/usr/lib/udev/rules.d/71-sl7-ir-bridge.rules` | `/dev/v4l/by-id/sl7-ir-camera`, group `video`, mode 0660, `uaccess` |
-| `/usr/lib/udev/rules.d/72-sl7-ir-bridge-sensor.rules` | the `vd55g` sensor subdevice only: no `uaccess`, `root:root`, mode 0600 (see "IR sensor node access") |
 | `/etc/sl7-ir-bridge.conf` | `IR_EMITTER=on` (default; `off` keeps the emitter dark), optional gains and timing settings |
 
 The `v4l2loopback` module (0.15.4, GPL-2.0-or-later) comes from `linux-sl7`
@@ -234,70 +233,19 @@ Laptop validation (linux-sl7 must behave exactly as before). One command at a ti
 four only read:
 
 1. `cat /usr/lib/modules/$(uname -r)/pkgbase` prints `linux-sl7`.
-2. `readlink /sys/class/video4linux/v4l-subdevN/device/driver` (N: the sensor subdev, found as
-   in step 2 of the node access validation below) prints a path ending `.../bus/i2c/drivers/vd55g`.
+2. `readlink /sys/class/video4linux/v4l-subdevN/device/driver` (N: the sensor subdev:
+   `for d in /sys/class/video4linux/v4l-subdev*; do echo "$d $(cat $d/name)"; done`, the
+   `vd55g0 ...` one) prints a path ending `.../bus/i2c/drivers/vd55g`.
 3. `ls /sys/module/vd55g/parameters/` (linux-sl7: no `omarchy_sl7_ir_safety`, which is expected
    there; with the camera DKMS: it is there and `cat` prints 1).
 4. `ls /run/sl7-ir-bridge/` shows no `untrusted-driver`.
 5. Update the package, `sudo systemctl restart sl7-ir-bridge`, then
    `journalctl -u sl7-ir-bridge -b -n 30`: no `IR session refused`, then a face unlock and a
-   `v4l2-ctl` read of the IR loopback as in "IR sensor node access" below show `emitter ON` as
-   before.
+   `v4l2-ctl` read of the IR loopback (`v4l2-ctl -d /dev/v4l/by-id/sl7-ir-camera --stream-mmap
+   --stream-count=5 --stream-to=/dev/null`) show `emitter ON` as before.
 6. On a non-linux-sl7 kernel whose `vd55g` lacks the revision (an old DKMS build) expect the
    `IR session refused` line and the state file instead of `emitter ON`. The state file clears
    itself on the next session that passes the gate.
-
-## IR sensor node access
-
-The sensor's controls arm the emitter, so `72-sl7-ir-bridge-sensor.rules` makes the `vd55g`
-subdevice (`/dev/v4l-subdev*` whose sysfs `name` starts with `vd55g`) root-only: it removes the
-`uaccess` tag that `70-uaccess.rules` adds, and sets `root:root` 0600. The service runs as root, so
-it still opens the node (owner access, no capability needed). Nothing else changes: the match is
-on the subdev node itself (`SUBSYSTEM=="video4linux"`, `KERNEL=="v4l-subdev*"`,
-`ATTR{name}=="vd55g*"`), so the front camera (`ov02c10`) subdev, the video nodes, `/dev/media*`
-and the IR loopback are untouched. It needs no kernel change and does nothing on a kernel
-without a `vd55g` driver (no node, no match).
-
-Failure mode: a process that is not root can no longer open the sensor, so it cannot set
-`led_mode` or stream it. Face unlock, sudo and the front camera do not use that node. If the
-bridge somehow could not light the sensor, face unlock gets no usable frames and falls back to
-the password. A failure to open the node refuses the session (see the bound-driver gate above);
-the bridge is root, so it is not expected, and the validation below checks it.
-
-`make check` runs `test_udev_rules.sh`, which evaluates the rule's match keys against fixture
-devices (a `vd55g0` subdev matches; `ov02c10`, CAMSS entities, video and media nodes, the
-loopback do not) and checks the ordering and assignments. It never touches udev.
-
-### Laptop validation
-
-The rule applies to a node when it is created, so test after a reboot (the package install
-triggers `video4linux` once, but an ACL already on a node may survive that). One command at a
-time; the first four only read.
-
-1. `ls /usr/lib/udev/rules.d/ | grep sl7-ir-bridge` lists both `71-` and `72-` files.
-2. `for d in /dev/v4l-subdev*; do echo "$d $(cat /sys/class/video4linux/${d##*/}/name)"; done`
-   finds which subdev is the sensor (`vd55g0 ...`) and which is `ov02c10`.
-3. `ls -l /dev/v4l-subdev*` and `getfacl /dev/v4l-subdev*`: the `vd55g` node is `root root
-   crw-------` with no `user:` ACL entry; the `ov02c10` node keeps `root video crw-rw----` and
-   your `user:` ACL.
-4. `udevadm info -q property -n /dev/v4l-subdevN | grep -E 'TAGS|CURRENT_TAGS'` (N from step 2):
-   no `uaccess` on the sensor node, still present on the `ov02c10` node. This only reads the
-   udev database.
-5. `systemctl status sl7-ir-bridge` is active, then open the IR loopback once with
-   `v4l2-ctl -d /dev/v4l/by-id/sl7-ir-camera --stream-mmap --stream-count=5 --stream-to=/dev/null`
-   and read `journalctl -u sl7-ir-bridge -b -n 30`: `emitter ON` as before, no permission error.
-6. As your user, `v4l2-ctl -d /dev/v4l-subdevN --list-ctrls` must fail with "Permission denied"
-   (N is the sensor).
-7. Check that nothing else regressed: the front camera in your usual app, `sudo -k; sudo true`,
-   a lock and face unlock.
-
-Roll back with one command (a package upgrade puts the file back):
-
-    sudo rm /usr/lib/udev/rules.d/72-sl7-ir-bridge-sensor.rules
-
-then `sudo udevadm control --reload` and reboot. To keep it off across upgrades, mask it instead:
-`sudo ln -s /dev/null /etc/udev/rules.d/72-sl7-ir-bridge-sensor.rules` (undo with `sudo rm` of
-that link).
 
 ## Sandbox
 
@@ -321,11 +269,21 @@ It restarts on failure with no start limit.
   bridge asks v4l2loopback for the client count again every second (a new
   subscription with SEND_INITIAL), so a consumer that went away abruptly does not
   leave the bridge waiting.
-- The `vd55g` subdevice is root-only (`72-sl7-ir-bridge-sensor.rules`). The shared
-  `/dev/media*` node and the CAMSS video nodes keep the default seat access, because the
-  front camera needs them, so a seat-user process can still open them. It cannot reach the
-  sensor controls through them, but `led_mode` is sticky in the kernel driver: after a
-  bridge crash it stays at flash until the next session or `IR_EMITTER=off` clears it.
+- The `vd55g` sensor subdevice stays accessible to the seat user. A udev rule that made it
+  root-only (`72-sl7-ir-bridge-sensor.rules`, package release 8 and 9) was tried and removed: libcamera
+  runs as the user and opens every subdevice of the shared `qcom-camss` media device, so with
+  the node root-only it logged `Device node /dev/v4l-subdevN can't be accessed: Permission
+  denied` and `Failed to populate media device /dev/media0 (qcom-camss), skipping`, and `cam
+  -l` listed no camera. Any rule that blocks the user blocks libcamera while the IR sensor
+  shares that media device with the front camera. A seat-user process can therefore still
+  set `led_mode`, which is sticky in the kernel driver: after a bridge crash it stays at flash
+  until the next session or `IR_EMITTER=off` clears it. The mitigations are the driver (the
+  timing caps, and the safety revision of `omarchy-sl7-camera-dkms` that fails closed), the
+  bound-driver gate above, and a future libcamera patch that skips the IR subdevice before
+  opening it. A laptop that masked the rule with a symlink
+  `/etc/udev/rules.d/72-sl7-ir-bridge-sensor.rules` to `/dev/null` can delete that symlink
+  after upgrading to release 10 (`sudo rm /etc/udev/rules.d/72-sl7-ir-bridge-sensor.rules`,
+  then `sudo udevadm control --reload`); pacman removes the packaged rule itself.
 - PipeWire and browsers must not hold the IR path or the loopback. `libcamera-sl7`
   0.7.2-4.3 no longer registers the IR sensor, and `omarchy-surface-sl7` ships a
   WirePlumber drop-in that hides the `qcom-camss` video nodes and "SL7 IR Camera" from
