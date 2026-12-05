@@ -1,4 +1,4 @@
-# linux-sl7 patch queue, applied in order with `patch -p1` (base: linux 7.2.12).
+# linux-sl7 patch queue, applied in order with `patch -p1` (base: linux 7.3.7).
 # One file name per line; lines starting with # are comments.
 # Every patch carries Origin: and Upstream-Status: headers.
 
@@ -29,9 +29,6 @@
 # 4. SCMI sustained_freq fix (omarchy discussion 12441)
 0018-firmware-arm_scmi-perf-Ignore-sustained-frequency-be.patch
 
-# 6. qcom_battmgr capacity (patchwork 1169875)
-0019-power-supply-qcom_battmgr-Report-capacity-on-X1E8010.patch
-
 # 8. ps883x v5 (usb-next, expected in 7.4; drop once rebased on 7.4)
 0020-usb-typec-mux-ps883x-support-TYPEC_DP_STATE_F.patch
 0021-usb-typec-mux-ps883x-add-a-delay-after-writing-confi.patch
@@ -49,7 +46,6 @@
 0026-phy-qcom-mipi-csi2-Add-a-CSI2-MIPI-DPHY-driver.patch
 
 # 9b. phy_get_by_of_node helpers and CAMSS PHY API (v20)
-0027-phy-core-Fix-race-condition-between-_of_phy_get-and.patch
 0028-phy-core-Add-phy_get_by_of_node.patch
 0029-phy-core-Add-devm_phy_get_by_of_node.patch
 0030-phy-core-Add-missing-kerneldoc-colon-in-two-location.patch
@@ -59,7 +55,6 @@
 # 9c. x1e/Hamoa camera DTSI v7 (bindings, CAMCC from 7.3, CCI, CAMSS)
 0033-dt-bindings-media-qcom-x1e80100-camss-Describe-iommu.patch
 0034-dt-bindings-media-qcom-x1e80100-camss-Make-vdd-csiph.patch
-0035-arm64-dts-qcom-x1e80100-Add-CAMCC-block-definition.patch
 0036-arm64-dts-qcom-x1e80100-Add-CCI-definitions.patch
 0037-arm64-dts-qcom-x1e80100-Add-CAMSS-block-definition.patch
 
@@ -75,18 +70,6 @@
 0043-arm64-dts-qcom-x1e80100-romulus-Add-the-front-RGB-ca.patch
 0044-arm64-dts-qcom-x1e80100-romulus13-Add-the-IR-camera.patch
 
-# 10. Power: 7.3 deepest-idle backport (x1e80100/hamoa PDC pass-through + domain_ss3).
-# The DT patch (0052) must not travel without the irqchip and pinctrl patches
-# before it: it lets the SoC enter a state in which the GIC is powered down.
-0045-irqchip-qcom-pdc-Restructure-version-support.patch
-0046-irqchip-qcom-pdc-Move-all-static-variables-to-struct.patch
-0047-irqchip-qcom-pdc-Differentiate-between-direct-SPI-an.patch
-0048-irqchip-qcom-pdc-Configure-PDC-to-pass-through-mode.patch
-0049-irqchip-qcom-pdc-Fix-kernel-doc-for-qcom_pdc_gic_sec.patch
-0050-pinctrl-qcom-Acknowledge-IRQs-for-PDC-interrupt-cont.patch
-0051-Revert-pinctrl-qcom-x1e80100-Bypass-PDC-wakeup-paren.patch
-0052-arm64-dts-qcom-x1e80100-Add-deepest-idle-state.patch
-
 # 10b. Power: 7.4 pmdomain/cpuidle-psci (ulfh/linux-pm next): OSI PM domains
 # start powered off, so fused-off cores no longer pin the parent domain
 0053-pmdomain-core-Rename-genpd_status_on.patch
@@ -97,29 +80,21 @@
 0058-pmdomain-core-Fall-back-to-node-name-for-idle-states.patch
 
 # 10c. Power: suspend fixes (freezable workqueues for the Type-C workers)
-0059-soc-qcom-pmic_glink-Fix-device-access-from-worker-du.patch
 0060-usb-typec-ucsi-Schedule-connector-worker-on-freez.patch
 
 # 10d. Power: QREF/refgen regulator supplies for the x1e80100 TCSR clock
-# controller (generic clk_ref helper from 7.3, TCSR migration from 7.4)
-0061-clk-qcom-Add-generic-clkref_en-support.patch
+# controller (generic clk_ref helper is in 7.3, TCSR migration from 7.4)
 0062-dt-bindings-clock-qcom-Move-x1e80100-TCSR-to-own-bin.patch
 0063-clk-qcom-tcsrcc-x1e80100-Migrate-to-clk_ref-helper.patch
 0066-arm64-dts-qcom-hamoa-Drop-unused-reset-cells-from-TC.patch
 0064-arm64-dts-qcom-hamoa-purwa-Add-QREF-regulator-suppli.patch
 
-# 10e. Power: pmic_glink early rpmsg probe (7.4)
-0065-soc-qcom-pmic_glink-Avoid-losing-early-rpmsg-probe.patch
-
 # 11. camss: stop the subdevs already started when a later s_stream(1) fails
 0067-media-qcom-camss-Stop-started-subdevs-when-the-sensor.patch
 
-# 12. Suspend holders (sleeptrace 2026-10-05): GENI UART force suspend, ps883x XO, PCIe D3cold diagnostics
-0068-serial-qcom-geni-add-force-suspend-resume-to-system-.patch
-0069-serial-qcom-geni-Fix-unbalanced-runtime-PM-resume-fo.patch
+# 12. Suspend holders (sleeptrace 2026-10-05): ps883x XO, PCIe D3cold diagnostics
 0070-SL7-usb-typec-mux-ps883x-Drop-the-XO-clock-while-in-reset.patch
 0071-SL7-PCI-host-common-dwc-Log-why-D3cold-is-vetoed.patch
-0072-PCI-Allow-D3-for-native-hotplug-capable-Root-Ports-.patch
 
 # 13. IR emitter bring-up, stage A (SL7 local): PM8550 flash LED safety lockout + romulus13 discovery nodes
 0080-SL7-leds-qcom-flash-IR-emitter-safety-lockout.patch
@@ -129,9 +104,8 @@
 0082-hwmon-Add-Qualcomm-X1E-PLD-firmware-power-telemetry.patch
 0083-SL7-arm64-dts-qcom-x1e80100-romulus-Add-the-PLD-power-telemetry-node.patch
 
-# 15. Runtime power, round 1: no card reader on the 13.8 inch (SL7 local), ath12k DTIM stick mode (7.3); Iris video codec (SL7 local)
+# 15. Runtime power, round 1: no card reader on the 13.8 inch (SL7 local); Iris video codec (SL7 local)
 0084-SL7-arm64-dts-qcom-x1e80100-romulus13-Disable-the-empty-pcie3-card-reader-slot.patch
-0085-wifi-ath12k-Set-DTIM-policy-to-stick-mode-for-station-i.patch
 0086-SL7-arm64-dts-qcom-x1e80100-romulus-Enable-the-Iris-video-codec.patch
 
 # 16. Runtime power, round 2: Hovold's deferred disabling of unused clocks and power domains, active only with clk_unused_defer on the command line
@@ -166,11 +140,7 @@
 0101-SL7-local-media-i2c-vd55g-Look-up-the-privacy-LED.patch
 0102-SL7-arm64-dts-qcom-x1e80100-romulus-Light-the-camera-indicator-for-both-cameras.patch
 
-# 24. Iris: reset the CPU-to-VPU AHB bridge before switching the video power domain to hardware mode, so a stale bridge FIFO cannot hang the next session (linux-media cc330f558996, Cc: stable; carried by Omarchy)
-0103-media-iris-reset-AHB-bridge-before-enabling-HW-mode.patch
-
-# 25. qcom_battmgr: notify the charger supplies when the charging source changes, so UPower sees plug and unplug (linux-next 87fd20da8c); keep the charge limits and report failed requests (Brandon Williams, carried by Omarchy)
-0104-power-supply-qcom_battmgr-Notify-charger-supplies-of-online-changes.patch
+# 25. qcom_battmgr: keep the charge limits and report failed requests (Brandon Williams, carried by Omarchy)
 0105-power-supply-qcom_battmgr-preserve-charge-limits.patch
 
 # 26. ath12k: a vdev restart is not a vdev start, so the started-vdev count stays right after the AP changes channel or width and the 3 s fw stats timeouts stop (WCN7850; Birk Skyum, carried by Omarchy)
@@ -193,9 +163,6 @@
 0116-i2c-qcom-cci-Suspend-the-controller-50-ms-after-the-last-transfer.patch
 0117-SL7-local-dt-bindings-clock-qcom-x1e80100-camcc-Allow-the-display-GDSC.patch
 
-# 30. Host tools: tools/include/linux/types.h gains __u128 so resolve_btfids builds against linux-api-headers 7.3 (upstream 10a47fb67340, v7.3-rc1)
-0118-tools-linux-types.h-Add-128-bit-integer-types-for-arm64-UAPI-structures.patch
-
 # 31. Cluster idle: drop cluster_cl5 from the three CPU cluster power domains (X1E reset-hunt test; Jens Glathe RFC, DC ZVA mitigation)
 0119-arm64-dts-qcom-hamoa-Drop-cluster_cl5-idle-state-from-CPU-clusters.patch
 
@@ -209,5 +176,5 @@
 0122-soc-qcom-add-ADSP-power-limits-Modern-Standby-notification.patch
 0123-soc-qcom-adsp-pwr-lmts-drop-an-unused-include-and-say-why-the-send-blocks.patch
 
-# 35. serial qcom-geni: release only the OPP and ICC votes in system sleep, keep the engine clocked (Brandon Williams, Omarchy 2217; follows 0068/0069)
+# 35. serial qcom-geni: release only the OPP and ICC votes in system sleep, keep the engine clocked (Brandon Williams, Omarchy 2217; replaces the force suspend that 7.3 carries as d0cd9c8d0fd5)
 0124-serial-qcom-geni-release-the-OPP-and-ICC-votes-in-system-sleep-instead-of-force-suspending.patch

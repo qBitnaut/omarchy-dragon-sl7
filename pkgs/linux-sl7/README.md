@@ -1,14 +1,15 @@
 # linux-sl7
 
-A Linux 7.2.15 kernel package for the Microsoft Surface Laptop 7 (Snapdragon X
+A Linux 7.3.7 kernel package for the Microsoft Surface Laptop 7 (Snapdragon X
 Plus and X Elite) on Arch Linux ARM and Omarchy. This is v0: the base config,
 a patch queue and the CI that builds them. Nothing here has been booted on
 hardware yet.
 
 ## What v0 is
 
-- **Base:** Arch Linux ARM `core/linux-aarch64` (PKGBUILD and config, 7.2.x),
-  upstream linux 7.2 plus the 7.2.15 stable patch. ALARM's own five patches
+- **Base:** Arch Linux ARM `core/linux-aarch64` (PKGBUILD and config, 7.2.x;
+  the config is carried forward to 7.3 by `olddefconfig`), upstream linux 7.3
+  plus the 7.3.7 stable patch. ALARM's own five patches
   (Rockchip and Raspberry Pi 5 only) are not carried.
 - **Packages:** `linux-sl7` and `linux-sl7-headers`.
 - **Side by side:** no `provides` or `conflicts` for `linux` or
@@ -43,12 +44,13 @@ hardware yet.
 | `DEBUG_INFO_NONE` off, `DEBUG_INFO_DWARF5=y`, `DEBUG_INFO_BTF=y`, `DEBUG_PREEMPT` off | BTF for BPF CO-RE (needs pahole, already a makedepend); DWARF 5 is the price, so expect a larger `vmlinux` and a longer link |
 | `MODULE_SIG=y`, `MODULE_SIG_ALL=y`, `MODULE_SIG_SHA512=y` | modules signed with a per-build ephemeral key, signatures not enforced; the in-tree built v4l2loopback is signed by `modules_install` too |
 | `KEXEC_HANDOVER=y`, `KEXEC_HANDOVER_ENABLE_DEFAULT` off | KHO available, enabled only with `kho=on` (Omarchy) |
+| `HW_RANDOM_QCOM=m` | hardware TRNG; 7.3 moves the driver from `CRYPTO_DEV_QCOM_RNG` (`=m` in `config.alarm`) to this symbol, which has no default |
 
 ## Patch queue
 
 `patches/series` lists the patches in apply order. Each patch has `Origin:`
 and `Upstream-Status:` headers in its commit message. Patches apply with plain
-`patch -p1` on linux 7.2.15.
+`patch -p1` on linux 7.3.7.
 
 | # | Patch | Origin | Upstream status |
 |---|---|---|---|
@@ -58,14 +60,12 @@ and `Upstream-Status:` headers in its commit message. Patches apply with plain
 | 0016 | romulus: touchpad on `spi19` (QSPI, IRQ gpio3, reset gpio120, VDD gpio65, data gpio66/67) | ours; nix1e `b274dd7`, SSDT `HSPI` | pending the series above |
 | 0017 | romulus13: SPI touchscreen `GTCH` on `spi10` (40 MHz, IRQ gpio51, reset gpio48, VDD gpio64) | ours; linux-sp11 `6080c70979`, nix1e `b274dd7`, SSDT `GTCH` | pending the series above |
 | 0018 | SCMI perf: ignore a sustained frequency below the lowest OPP | rafaelguariento, omacom/omarchy discussion 12441 | not submitted |
-| 0019 | qcom_battmgr: report capacity on X1E80100 | Liviu Nicoara, patchwork series 1169875 | submitted 2026-09-20 |
 | 0020-0022 | ps883x v5 (DP state F, config delay, disable USB4 on incomplete platforms) | Jens Glathe, usb-next `42411ff1a7bb`, `d9eadbba6663`, `647f31f34d40` | in usb-next, expected in 7.4 |
-| 0023 | wifi: ath12k: skip hardware rfkill setup on Microsoft Surface devices: a table of WCN7850 hw2.0 boards (`microsoft,denali`, `microsoft,romulus13`, `microsoft,romulus15`) matched with `of_machine_is_compatible()` (replaces the linux-sp11 HACK that returned early for every board, 7.2.11-26 and older) | ath-next `5949d1910f` (Francois Roux; Tested-by Dale Whinham; Reviewed-by Baochen Qiang; seen in linux-next 2026-10-22) | accepted in the ath tree, not in 7.2.15; drop when it reaches stable |
+| 0023 | wifi: ath12k: skip hardware rfkill setup on Microsoft Surface devices: a table of WCN7850 hw2.0 boards (`microsoft,denali`, `microsoft,romulus13`, `microsoft,romulus15`) matched with `of_machine_is_compatible()` (replaces the linux-sp11 HACK that returned early for every board, 7.2.11-26 and older) | ath-next `5949d1910f` (Francois Roux; Tested-by Dale Whinham; Reviewed-by Baochen Qiang; seen in linux-next 2026-10-22) | accepted in the ath tree, not in 7.3.7; drop when it reaches stable |
 | 0024 | eDP variable refresh (DPU INTF AVR, MSA ignore, `vrr_capable`) behind `msm.vrr_enabled=1` (kernel default 0; omarchy-surface-sl7 sets it on the default cmdline) | scuggo/x1e-nixos `msm-vrr-avr.patch` (ca7db70), rebased and gated by us | will not go upstream as is |
 | 0025-0026 | qcom MIPI CSI2 DPHY schema and driver (`phy-qcom-mipi-csi2`) | Bryan O'Donoghue v18 (patchwork 1166977, 2026-09-16) | in linux-next, expected in 7.4 |
-| 0027-0032 | `phy_get_by_of_node()` helpers, CAMSS PHY API, data-lanes start at 1 | Bryan O'Donoghue v20 (patchwork 1168715, 2026-09-18) | posted v20 |
+| 0028-0032 | `phy_get_by_of_node()` helpers, CAMSS PHY API, data-lanes start at 1 | Bryan O'Donoghue v20 (patchwork 1168715, 2026-09-18) | posted v20 |
 | 0033-0034 | x1e80100 CAMSS binding: iommus, optional csiphy supplies | x1e/Hamoa camera DTSI v7 patches 1-2 (patchwork 1167605) | posted v7 |
-| 0035 | x1e80100 CAMCC node (also purwa compatible) | torvalds `6a3568f938c9` | merged for 7.3 (backport) |
 | 0036-0037 | x1e80100 CCI0/1 and CAMSS plus four standalone CSIPHY nodes | camera DTSI v7 patches 3-4 | posted v7, unreviewed |
 | 0038-0040 | ST VD55G family driver with VD55G0 (replaces `vd55g1`), binding, firmware header | petm5, linux-surface/kernel PR 169 (patches 3, 4, 7-9; the x86 IPU6 patches are dropped) | posted as linux-media 1169036 v2; ST pushes back on merging G0 into the G1 driver |
 | 0041 | vd55g: no strobe GPIO and no flash LED control unless `st,leds` is set | ours | not for upstream |
@@ -73,14 +73,11 @@ and `Upstream-Status:` headers in its commit message. Patches apply with plain
 | 0067 | camss: stop the subdevs already started when a later `s_stream(1)` fails | ours | candidate for linux-media (same code in mainline) |
 | 0043 | romulus: front RGB OV02C10 (CCI1, CSIPHY4, MCLK4, PM8010 rails l1m/l3m/l5m) | ours, from ELLX / bryce / Oliver White v2, on the v7 DTSI style | pending |
 | 0044 | romulus13: IR VD55G0 (CCI0 0x10, CSIPHY0 1 lane, 378 MHz, reset gpio109, pinned rails l2m 1.2 V / l4m 1.8 V / l6m 1.8 V, MCLK0 plus pinctrl states mclk1..3), **no illuminator** | ours; `ir/REPORT.md` | pending |
-| 0068-0069 | serial: qcom-geni force suspend/resume in the system sleep callbacks, and the unbalanced-resume fix | torvalds `d0cd9c8d0fd5` (v7.3-rc1), `3098c989bd38` (v7.3-rc6) | merged for 7.3 (backport) |
 | 0070 | SL7 local: ps883x drops the XO clock while the retimer is in reset | ours | not submitted |
 | 0071 | SL7 local: log why PCI D3cold is vetoed (dynamic debug only) | ours | not submitted |
-| 0072 | PCI: allow D3 for native hotplug-capable Root Ports on non-x86 | torvalds `d4c79b63d82d` (Manivannan Sadhasivam, v7.3-rc1) | merged for 7.3 (backport) |
 | 0082 | hwmon: `qcom_pld_power`, read-only firmware power telemetry (CPU clusters, GPU, system, USB) | ItsLucas, `drivers/qcom-pld-power/` at `1cc387f` (GPL-2.0-only), author kept, only build glue changed | not submitted; author says it needs a reviewed binding and more firmware evidence |
 | 0083 | romulus (13.8 and 15 inch): `pld-power@81f30000` node for 0082 | ours; resource from ItsLucas's `sl7_pld_device` | not submitted |
 | 0084 | SL7 local: romulus13 disables `&pcie3` and `&pcie3_phy` (the 15 inch card reader slot, empty on the 13.8 inch) | ours; RUNTIME-PLAN C1 | not submitted (candidate: romulus13 fix) |
-| 0085 | ath12k: DTIM stick mode for station vdevs (the STA follows the AP DTIM instead of listen interval 5) | torvalds `af50baccaa5f` (Daizhuang Bai, v7.3-rc1) | merged for 7.3 (backport) |
 | 0086 | SL7 local: romulus (13.8 and 15 inch) enables `&iris` with the Microsoft signed `qcom/x1e80100/microsoft/Romulus/qcvss8380.mbn` (V4L2 stateful decoder and encoder) | ours; firmware from the SL7 MSI via `omarchy-surface-sl7-firmware` | not submitted (needs signed firmware in linux-firmware) |
 | 0087-0088 | clk and genpd: defer disabling of unused clocks and power domains by 30 s, **only with `clk_unused_defer` on the command line** (used by `omarchy-sl7-test-entry enable clk-unused`) | jhovold/linux `1e3e4a97ba7e`, `b3f09e07cfbb` (Johan Hovold, Sep 2024) plus our opt-in gate | not mainline; Hovold's WIP, drop when mainline has an equivalent |
 | 0089 | SL7 local: drm/msm/dpu computes the core clock per layer mixer when the CRTC uses several mixers (3D merge): mode clock divided by the mixer count, planes wider than a mixer split in two pipes, plane clocks read from the checked state | ours; companion of `f5d079564c44` (Jessica Zhang, mode filter only) | not submitted (discuss with Dmitry Baryshkov and Jessica Zhang first) |
@@ -97,13 +94,11 @@ and `Upstream-Status:` headers in its commit message. Patches apply with plain
 | 0100 | SL7 local: romulus front camera clocked from a 12 MHz `fixed-clock` node (CAMCC MCLK4 reference and its 19.2 MHz assigned rate dropped, gpio100 pinctrl kept), `link-frequencies` 250 MHz | ours | not submitted (SL7 specific) |
 | 0101 | SL7 local: vd55g registers with `v4l2_async_register_subdev_sensor()` (was `v4l2_async_register_subdev()`), so the V4L2 core looks up the sensor's optional "privacy" LED; probe defers until that LED exists | ours | not submitted (generic, upstream candidate) |
 | 0102 | SL7 local: the camera indicator (`white:camera-indicator`, GPIO 225) gets the label `camera_privacy_led`, loses `panic-indicator`, and is the `privacy` LED of the OV02C10 (romulus) and the VD55G0 (romulus13). It lights while either camera streams. Windows lights it for the front RGB camera only (ACPI CAMP owns GPIO 225, CAMI has none); lighting it for the IR camera too, so a face scan is visible, is our choice. The LED is shared without a reference count: if one camera stops while the other still streams, it goes off | ours | not submitted (SL7 specific) |
-| 0103 | media: iris: reset the CPU-to-VPU AHB bridge (`CPU_CS_AHB_BRIDGE_SYNC_RESET`: SW reset, then HW reset disable, then 0) before `iris_vpu_set_hwmode()` switches the video power domain to hardware control, so a stale bridge FIFO from a powered-down core cannot break the next session. Fixes 95a337f92f0a, Cc: stable | linux-media `cc330f558996` (Vikash Garodia, Renjiang Han; reported and tested by Birk Skyum on a Yoga Slim 7x), carried by Omarchy as `2000-media-iris-reset-AHB-bridge-before-enabling-HW-mode.patch` | accepted in linux-media, not in 7.2.15; drop when it reaches stable |
-| 0104 | power: supply: qcom_battmgr: call `power_supply_changed()` for the AC, USB and wireless supplies when the charging source in the battery status response changes, so UPower sees the charger plugged in or out (a laptop booted on the charger never went on battery). Fixes 29e8142b5623, Cc: stable | linux-next `87fd20da8c` (Brandon Williams, Sebastian Reichel's power-supply tree), carried by Omarchy as `2002-power-supply-qcom_battmgr-Notify-charger-supplies-of-online-changes.patch` | accepted in linux-next, not in 7.2.15; drop when it reaches stable |
 | 0105 | power: supply: qcom_battmgr: charge-control setters return the PMIC GLINK request status instead of always succeeding, threshold calculation and cache update stay under the request lock, and the cached charge window is reapplied after notification registration when the remote service restarts | Brandon Williams, carried by Omarchy as `2133-power-supply-qcom_battmgr-preserve-charge-limits.patch` | no upstream posting named in the Omarchy header; independent of 0019 (capacity property), both touch other hunks of `qcom_battmgr.c` |
-| 0106 | wifi: ath12k: `ath12k_mac_vdev_start_restart()` no longer increments `num_started_vdevs` for a restart (a restart has no matching stop), so after the AP changes channel or width the vdev stats request completes again instead of timing out for 3 s with the wiphy lock held (WCN7850). Fixes d889913205cf | Birk Skyum, linux-wireless <https://lore.kernel.org/all/20261020213505.31624-1-birk.skyum@pm.me/>, carried by Omarchy as `2003-wifi-ath12k-don-t-count-a-vdev-restart-as-a-started-.patch` | posted, not in 7.2.15; drop when it reaches stable |
-| 0107 | media: iris: the timestamp metadata fallback in `iris_get_ts_metadata()` reads the last written entry (`metadata_idx - 1`, slot 0 if none) instead of `tss[32]`, one past the 32-entry array (UBSAN). Fixes 17f2a485ca67, Cc: stable | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261017-fix-oob-tss-v1-1-fb86f4cabf65@oss.qualcomm.com/> (Tested-by Birk Skyum), carried by Omarchy as `2004-media-iris-Fix-out-of-bounds-read-in-timestamp-metad.patch` | posted, not in 7.2.15; drop when it reaches stable |
-| 0108 | Revert "media: qcom: iris: use disable_irq() during power-off": `iris_vpu_power_off()` runs with `core->lock` held and the threaded IRQ handler needs it, so `disable_irq()` can deadlock. Fixes b9c2215bdedc9c, Cc: stable | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261007-fix-disable-irq-safely-v1-1-45746f9a92de@oss.qualcomm.com/>, carried by Omarchy as `2005-Revert-media-qcom-iris-use-disable_irq-during-power-.patch` | posted, not in 7.2.15; drop when it reaches stable |
-| 0109 | media: qcom: iris: wait for an in-flight threaded IRQ handler before power is removed: `disable_irq()` with `core->lock` released and re-taken (new `irq_disabling` flag and waitqueue serialise power management meanwhile), replacing `disable_irq_nosync()` after power-down. Fixes bb8a95aa038e, Cc: stable. Omarchy backport (context only) | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261007-fix-disable-irq-safely-v1-2-45746f9a92de@oss.qualcomm.com/>, carried by Omarchy as `2006-media-qcom-iris-Wait-for-threaded-IRQ-completion-dur.patch` | posted, not in 7.2.15; drop when it reaches stable |
+| 0106 | wifi: ath12k: `ath12k_mac_vdev_start_restart()` no longer increments `num_started_vdevs` for a restart (a restart has no matching stop), so after the AP changes channel or width the vdev stats request completes again instead of timing out for 3 s with the wiphy lock held (WCN7850). Fixes d889913205cf | Birk Skyum, linux-wireless <https://lore.kernel.org/all/20261020213505.31624-1-birk.skyum@pm.me/>, carried by Omarchy as `2003-wifi-ath12k-don-t-count-a-vdev-restart-as-a-started-.patch` | posted, not in 7.3.7; drop when it reaches stable |
+| 0107 | media: iris: the timestamp metadata fallback in `iris_get_ts_metadata()` reads the last written entry (`metadata_idx - 1`, slot 0 if none) instead of `tss[32]`, one past the 32-entry array (UBSAN). Fixes 17f2a485ca67, Cc: stable | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261017-fix-oob-tss-v1-1-fb86f4cabf65@oss.qualcomm.com/> (Tested-by Birk Skyum), carried by Omarchy as `2004-media-iris-Fix-out-of-bounds-read-in-timestamp-metad.patch` | posted, not in 7.3.7; drop when it reaches stable |
+| 0108 | Revert "media: qcom: iris: use disable_irq() during power-off": `iris_vpu_power_off()` runs with `core->lock` held and the threaded IRQ handler needs it, so `disable_irq()` can deadlock. Fixes b9c2215bdedc9c, Cc: stable | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261007-fix-disable-irq-safely-v1-1-45746f9a92de@oss.qualcomm.com/>, carried by Omarchy as `2005-Revert-media-qcom-iris-use-disable_irq-during-power-.patch` | posted, not in 7.3.7; drop when it reaches stable |
+| 0109 | media: qcom: iris: wait for an in-flight threaded IRQ handler before power is removed: `disable_irq()` with `core->lock` released and re-taken (new `irq_disabling` flag and waitqueue serialise power management meanwhile), replacing `disable_irq_nosync()` after power-down. Fixes bb8a95aa038e, Cc: stable. Omarchy backport (context only) | Vishnu Reddy, linux-media <https://lore.kernel.org/all/20261007-fix-disable-irq-safely-v1-2-45746f9a92de@oss.qualcomm.com/>, carried by Omarchy as `2006-media-qcom-iris-Wait-for-threaded-IRQ-completion-dur.patch` | posted, not in 7.3.7; drop when it reaches stable |
 | 0110 | drm/msm/dpu: the colour-processing blocks programmed during a modeset are programmed again on the next commit, once the pipeline runs, because the SRAM-backed GC LUT writes are lost before the first flush (random tint on one half of a dual-mixer panel after resume or DPMS with a GAMMA_LUT user such as wlsunset) | Brandon Williams, carried by Omarchy as `2142-drm-msm-dpu-re-program-colour-processing-blocks-on-t.patch` (tested on Surface Pro 11) | no upstream posting named in the Omarchy header |
 | 0111 | drm/msm/dpu: `dpu_runtime_resume()` reasserts the current core clock rate (`dev_pm_opp_set_rate()`) so the OPP required-opps vote matches the clock after the power domain dropped its performance state. Fixes b0530eb11913 | Xilin Wu (Radxa), carried by Omarchy as `2145-drm-msm-dpu-Reassert-core-clock-rate-on-runtime-resu.patch` | no upstream posting named in the Omarchy header |
 | 0112 | drm/msm/dp: select the direct `UPDATE_SDP` flush mode when configuring PSR (the peripheral-update flush can report success while the sink captures a black frame) | Lars Karlslund, carried by Omarchy as `2146-drm-msm-dp-use-direct-SDP-flush-for-PSR.patch` | no upstream posting named in the Omarchy header |
@@ -112,11 +107,10 @@ and `Upstream-Status:` headers in its commit message. Patches apply with plain
 | 0115 | i2c: qcom-cci: reset the controller on every runtime resume (a master can stop starting transfers after a target on its bus was power cycled while the controller kept its clocks, "master 1 queue 0 timeout"; OV02C10 starts failed 3 of 40 times, 0 of 40 with the reset) | Birk Skyum, carried by Omarchy as `2208-i2c-qcom-cci-Reset-the-controller-when-it-resumes.patch` | no upstream posting named in the Omarchy header |
 | 0116 | i2c: qcom-cci: autosuspend the controller 50 ms (was 1 s) after the last transfer, so the reset of 0115 runs between quick camera close and reopen cycles (OV02C10 restarts after short pauses failed in most cycles before, 0 of 100 after) | Birk Skyum, carried by Omarchy as `2209-i2c-qcom-cci-Suspend-the-controller-50-ms-after-the-last-transfer.patch` | no upstream posting named in the Omarchy header |
 | 0117 | SL7 local: dt-bindings: `qcom,x1e80100-camcc` accepts the display MDSS GDSC as an optional third power domain (`minItems: 2`; `required-opps` stays at two entries, one per MXC and MMCX domain). Without it `dtbs_check` fails the romulus DTBs with "power-domains ... is too long" because of 0114 | ours | not submitted; send with 0114 if that is ever posted |
-| 0118 | tools: `linux/types.h` gains the `__s128`/`__u128` typedefs. Arch Linux ARM's `linux-api-headers` 7.3 installs arm64 `asm/ptrace.h` and `asm/sigcontext.h` that use `__u128`; the host tools of a 7.2 tree (`resolve_btfids`, needed by `CONFIG_DEBUG_INFO_BTF`) compile with `-I tools/include` first, so `<linux/types.h>` is the tools copy and glibc's `<signal.h>` fails with "unknown type name `__u128`". Drop when the base is 7.3 or later | Will Deacon, `10a47fb67340` | torvalds, v7.3-rc1; not in linux-7.2.y (checked 7.2.15) |
-| 0119 | arm64: dts: qcom: hamoa: `cluster_pd0`, `cluster_pd1` and `cluster_pd2` list only `cluster_cl4` in `domain-idle-states`; `cluster_cl5` is dropped from all three (the node stays defined). Test patch for spontaneous SoC resets (PMIC log: PS_HOLD HARD_RESET, no PMIC fault): the cluster_cl5 idle state is suspected of triggering DC ZVA misbehaviour that resets X1 SoCs. Patch 0052 (CL5 exit latency 4000 to 2000 us) stays but is moot while the state is unused | Jens Glathe (Suggested-by Marc Zyngier), carried by Omarchy as `2151-arm64-dts-qcom-hamoa-Drop-cluster_cl5-idle-state-fro.patch` | RFC posted <https://lore.kernel.org/all/20260604-dc_zva_mitigation-v1-1-d1148c1c0259@oldschoolsolutions.biz/>, not in 7.2.15; remove 0119 and restore pkgrel 27 to revert |
+| 0119 | arm64: dts: qcom: hamoa: `cluster_pd0`, `cluster_pd1` and `cluster_pd2` list only `cluster_cl4` in `domain-idle-states`; `cluster_cl5` is dropped from all three (the node stays defined). Test patch for spontaneous SoC resets (PMIC log: PS_HOLD HARD_RESET, no PMIC fault): the cluster_cl5 idle state is suspected of triggering DC ZVA misbehaviour that resets X1 SoCs. Patch 0052 (CL5 exit latency 4000 to 2000 us) stays but is moot while the state is unused | Jens Glathe (Suggested-by Marc Zyngier), carried by Omarchy as `2151-arm64-dts-qcom-hamoa-Drop-cluster_cl5-idle-state-fro.patch` | RFC posted <https://lore.kernel.org/all/20260604-dc_zva_mitigation-v1-1-d1148c1c0259@oldschoolsolutions.biz/>, not in 7.3.7; remove 0119 and restore pkgrel 27 to revert |
 | 0120 | SL7 local, EXPERIMENTAL: `pcie-qcom` resume of a D3cold controller retries a failed link training up to three times (endpoint power cycled, 100/200/300 ms settle before PERST# release) and, if the link stays down, brings the controller up without a link instead of leaving it powered off, so the Root Port's config accesses cannot hit an unclocked DBI; always-on log of the `dw_pcie_resume_noirq()` result, LTSSM and attempt count. Aimed at letting the Wi-Fi root port (`0004:00:00.0`) use D3cold in deep suspend (about 0.35 W instead of about 0.85 W with `d3cold_allowed=0`) without the suspend/resume hang. The hang mechanism is inferred from source, not reproduced; not tested on hardware | ours | not submitted; remove 0120 and restore pkgrel 28 to revert |
 | 0121 | soc: qcom: smp2p: cached inbound values are reset only when the restart flag changed (SMP2P v2 SSR detection). `qcom_smp2p_check_ssr()` reset them for every inbound notification, so persistent ready/handover bits looked like fresh rising edges, re-ran the q6v5 handlers and could keep the AP awake. Three lines: `if (!restart) return false;` before the reset loop. Not tested on the SL7; effect on suspend or resets unknown | Brandon Williams, carried by Omarchy as `2138-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch`; `Fixes: 42c4cf5d4828` | not upstream; remove 0121 and restore pkgrel 29 to revert |
-| 0122 | soc: qcom: new rpmsg driver `qcom_adsp_pwr_lmts` (Kconfig `QCOM_ADSP_PWR_LMTS`, built as a module): tells the ADSP when the system enters and leaves Modern Standby over its `APPS_ADSP_PWR_LMTS_GLINK_PORT` channel, from the rpmsg device's system suspend and resume callbacks, as Windows' PEP does. EXPERIMENTAL, not tested on the SL7. The Omarchy copy is the 7.2.8-era revision, which applies to 7.2.15; the current Omarchy one carries a 7.3 Kconfig hunk | Kirill (justririll), `github.com/justririll/x1e-sleep` `modules/adsp-pwr-lmts` @0f3f55b, GPL-2.0 (no Signed-off-by from the original author); carried by Omarchy as `2176-soc-qcom-add-ADSP-power-limits-Modern-Standby-notifi.patch` | not upstream; remove 0122 and 0123 and restore pkgrel 29 to revert |
+| 0122 | soc: qcom: new rpmsg driver `qcom_adsp_pwr_lmts` (Kconfig `QCOM_ADSP_PWR_LMTS`, built as a module): tells the ADSP when the system enters and leaves Modern Standby over its `APPS_ADSP_PWR_LMTS_GLINK_PORT` channel, from the rpmsg device's system suspend and resume callbacks, as Windows' PEP does. EXPERIMENTAL, not tested on the SL7. On 7.3.7 the patch matches Omarchy's current 7.3 copy hunk for hunk | Kirill (justririll), `github.com/justririll/x1e-sleep` `modules/adsp-pwr-lmts` @0f3f55b, GPL-2.0 (no Signed-off-by from the original author); carried by Omarchy as `2176-soc-qcom-add-ADSP-power-limits-Modern-Standby-notifi.patch` | not upstream; remove 0122 and 0123 and restore pkgrel 29 to revert |
 | 0123 | soc: qcom: adsp-pwr-lmts: drop an unused include and document why the standby message uses the blocking `rpmsg_send()` (glink has no intent queued on this channel, `rpmsg_trysend()` failed with `-EBUSY` on a Surface Pro 11) | Brandon Williams (Assisted-by Claude), Omarchy `2179-soc-qcom-adsp-pwr-lmts-drop-an-unused-include-and-sa.patch` | not upstream; goes with 0122 |
 | 0124 | serial: qcom-geni: `qcom_geni_serial_suspend()` releases only the baud-rate OPP vote and the interconnect vote (`dev_pm_opp_set_rate(dev, 0)`, `geni_icc_disable()`) and keeps the serial engine clocked, and `qcom_geni_serial_resume()` restores them, instead of the `pm_runtime_force_suspend()` and `pm_runtime_force_resume()` that 0068 and 0069 add. Runtime PM is disabled across the transition as the force path did, and a closed, runtime-suspended port is left alone. Addresses the Surface Aggregator (SAM) EC hang: on a Surface Pro 11 a suspend that closely follows a resume can leave the EC link on the geni UART dead, every SAM request then times out with `-ETIMEDOUT` and the resume callbacks block. CX, AOSS and DDR still collapse (99.5% residency over a 1.8 h sleep on the SP11). Why a clocked engine avoids the hang is not established. Fixes d0cd9c8d0fd5 (0068) | Brandon Williams (Assisted-by Claude), reworked by Ryan Hughes, Omarchy `2217-serial-qcom-geni-release-the-OPP-and-ICC-votes-in-sy.patch` (omacom/omarchy-pkgs PR 2279, merged 2026-11-07) | not upstream; goes with 0068 and 0069, not tested on the SL7; drop 0124 and restore pkgrel 30 to revert |
 
@@ -125,7 +119,8 @@ proved to have no load (open circuit); the IR emitter is lit by the sensor's GPI
 0097, 0098) through sl7-ir-bridge on the normal boot, and the "IR test" boot entry is gone. These
 patches are inert without `sl7.ir_test=1` (the omarchy-surface-sl7 modprobe rule keeps
 `leds_qcom_flash` unloaded and the driver refuses the IR LEDs without `ir_test`) and are slated
-for removal at the 7.3 rebase. linux-sl7 is not changed for this.
+for removal at the 7.3 rebase. They are still carried in 7.3.7-33 (they apply unchanged); the
+removal is left to its own change.
 
 Notes on the DT patches:
 
@@ -146,7 +141,9 @@ Notes on the DT patches:
 
 ## Power: 7.3 deepest-idle backport
 
-Added in 7.2.8-5 (patches 0045-0065). Goal: let the SoC enter the
+Added in 7.2.8-5 (patches 0045-0065). 0045-0052, 0059, 0061 and 0065 are
+upstream in 7.3.7 and were dropped at 7.3.7-33; the tables below keep them for
+the record. Goal: let the SoC enter the
 `domain_ss3` system idle state, so that `cxsd`, `ddr` and `aosd` have a chance
 to count in suspend, and take the suspend-time fixes that go with it. Nothing
 here has been booted on the SL7 yet. Measure with `sl7-sleepstats` (package
@@ -164,7 +161,9 @@ is limited to the items marked below.
 
 ### Config: no Qualcomm Crypto Engine (7.2.8-6)
 
-`config.sl7` sets `# CONFIG_CRYPTO_DEV_QCE is not set`. On 7.2 `qcrypto`
+`config.sl7` set `# CONFIG_CRYPTO_DEV_QCE is not set` up to 7.2.15. 7.3 makes
+the option depend on `BROKEN`, so it is no longer written to `.config` and the
+line is gone from the fragment from 7.3.7-33 on. On 7.2 `qcrypto`
 (`1dfa000.crypto`) takes a permanent 393600 kBps ALWAYS-tagged crypto to EBI1
 interconnect vote at probe and has no runtime PM, so it holds DDR out of
 collapse whenever it is bound. 7.3 marks the driver BROKEN (`df373d39c6f0`),
@@ -300,9 +299,9 @@ applied).
 
 ### Rebase onto 7.3
 
-When 7.3 is tagged, drop 0045-0052, 0061 and 0068-0069, 0072 and 0085, and also 0053-0058, 0059, 0062-0065
-only if they are in the tag (check with `git merge-base --is-ancestor`; they are
-7.4-queued). Re-run `scripts/fast-check.sh`.
+Done in 7.3.7-33: 0045-0052, 0059, 0061, 0065, 0068-0069, 0072 and 0085 are in
+7.3.7 and were dropped. 0053-0058, 0060 and 0062-0064, 0066 are still 7.4-queued
+and stay. See "Rebasing".
 
 Diagnostic: `sl7-sleepstats` (pkgs/omarchy-surface-sl7, not in the PKGBUILD yet)
 prints the qcom_stats counters, `power-domain-system` residency (S0 is
@@ -678,7 +677,29 @@ against kernel.org `sha256sums.asc`) now covers 7.2.13 to 7.2.15. All 116 existi
 rejects, none needed changes and none was dropped, and 0124 (Omarchy 2217, the geni UART vote release for the SAM EC hang) applies on top.
 `pkgrel` continues from 30 to 31, as 7.2.9-25 to 7.2.11-26 did.
 
-Patch 0118 (host tools) fixes the CI build: the Arch Linux ARM container upgrades `linux-api-headers` to 7.3, whose
+Rebase onto 7.3.7 (7.3.7-33, 2026-12-05): base `linux-7.3.tar.xz` (sha256 `87363c24...`) and
+`patch-7.3.7.xz` (sha256 `7a53f55a...`), both checked against kernel.org `sha256sums.asc`. `pkgrel`
+continues from 31 to 33 (32 is taken by the open touchpad SAM POS PRs, whose 0125 is not part of this).
+21 patches are upstream in 7.3.7 and dropped: 0019 (`53c9ea06a4`), 0027 (`8a9f16b523`), 0035
+(`6a3568f938`), 0045-0052 (`83e089ef0d`, `60caa95aa1`, `45af2d61ed`, `ad01c2b2f2`, `d307a7e7d9`,
+`f790ea0b69`, `77fbc756d9`, `95f827ceb2`), 0059 (`608664dfb2`), 0061 (`22c70e573200`), 0065
+(`9fc9a6051a`), 0068 (`d0cd9c8d0fd5`, later reworked by `3098c989bd` and `449a933607`), 0069
+(`3098c989bd`), 0072 (`d4c79b63d8`), 0085 (`af50baccaa`), 0103 (`5bc84a24b9`), 0104 (`af22b4f7f6`)
+and 0118 (`10a47fb673`). Refreshed, each with a `[backport note: ...]`: 0001 (spi-geni-qcom now
+takes a `geni_spi_desc` match data; the QSPI flag moved into it), 0024 (the `vrr_capable` update
+follows the EDID read into `msm_dp_display_process_hpd_high()`), 0039 (the binding keeps 7.3's
+`st,vd55g4`), 0040 (only the `vd55g1.c` removal is regenerated; `vd55g.c` is unchanged, so 7.3's
+vd55g1 changes are not ported) and 0062 (the sm8550-tcsr enum moved into a `oneOf`). 0038, 0109,
+0112, 0120 and 0122 applied with fuzz and were regenerated with exact 7.3.7 context (no code
+change; 0109, 0112 and 0122 now match Omarchy's 7.3 copies hunk for hunk). The other 75 apply
+unchanged, some with offsets. 0124 (geni UART vote release) is identical to Omarchy's 7.3 copy of
+2217 and now replaces the force suspend that 7.3 carries itself. Config: `HW_RANDOM_QCOM=m` added
+(the TRNG driver's new symbol) and the `CRYPTO_DEV_QCE` assertion removed (BROKEN in 7.3); every
+other 7.3 symbol takes its default through `olddefconfig`. The in-kernel `vd55g.c` and
+`vd55g-fw.h` after the queue are byte-identical to the 7.2.15 ones (and to the
+omarchy-sl7-camera-dkms snapshot).
+
+Patch 0118 (host tools, dropped at 7.3.7 as upstream) fixed the 7.2 CI build: the Arch Linux ARM container upgrades `linux-api-headers` to 7.3, whose
 arm64 `asm/ptrace.h` and `asm/sigcontext.h` need `__u128`, which `tools/include/linux/types.h` only has from
 7.3. Without it `resolve_btfids` (libbpf, libsubcmd) fails to compile on any 7.2.y tree.
 

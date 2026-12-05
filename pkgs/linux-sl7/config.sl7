@@ -57,11 +57,17 @@ CONFIG_SENSORS_QCOM_PLD_POWER=m
 # echo 'install qcom_adsp_pwr_lmts /bin/false' > /etc/modprobe.d/sl7-adsp-pwr-lmts-off.conf
 CONFIG_QCOM_ADSP_PWR_LMTS=m
 
-# No Qualcomm Crypto Engine. On 7.2 qcrypto (1dfa000.crypto) holds a permanent
+# No Qualcomm Crypto Engine. On 7.2 qcrypto (1dfa000.crypto) held a permanent
 # 393600 kBps ALWAYS-tagged crypto -> EBI1 interconnect vote with no runtime PM,
-# which keeps DDR from collapsing in suspend. 7.3 marks it BROKEN (df373d39c6f0),
-# and the ARMv8 Crypto Extensions cover the kernel's crypto needs.
-# CONFIG_CRYPTO_DEV_QCE is not set
+# which kept DDR from collapsing in suspend. 7.3 marks CRYPTO_DEV_QCE BROKEN
+# (df373d39c6f0), so it can no longer be enabled and is not asserted here (an
+# option with unmet dependencies is not written to .config at all). The ARMv8
+# Crypto Extensions cover the kernel's crypto needs.
+
+# Hardware TRNG (qcom,x1e80100-trng): 7.3 moves the driver from
+# CRYPTO_DEV_QCOM_RNG (=m in config.alarm) to HW_RANDOM_QCOM, which has no
+# default; keep it as on 7.2
+CONFIG_HW_RANDOM_QCOM=m
 
 # Memory (synced from Omarchy's linux-omarchy-aarch64 config): zswap on at boot
 # with its shrinker, zram defaulting to zstd (zstd and lz4 backends), MGLRU

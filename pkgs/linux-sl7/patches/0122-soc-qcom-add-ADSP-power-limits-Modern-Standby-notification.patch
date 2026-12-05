@@ -28,19 +28,18 @@ Upstream-Status: not upstream; no Signed-off-by from the original author
 Note: EXPERIMENTAL, untested on the Surface Laptop 7; built as a module (CONFIG_QCOM_ADSP_PWR_LMTS=m), autoloads on the ADSP rpmsg channel
 
 ---
- drivers/soc/qcom/Kconfig              | 11 ++++
- drivers/soc/qcom/Makefile             |  1 +
- drivers/soc/qcom/qcom_adsp_pwr_lmts.c | 90 +++++++++++++++++++++++++++
+ drivers/soc/qcom/Kconfig              |   11 ++++
+ drivers/soc/qcom/Makefile             |    1
+ drivers/soc/qcom/qcom_adsp_pwr_lmts.c |   90 +++++++++++++++++++++++++++++++++
  3 files changed, 102 insertions(+)
- create mode 100644 drivers/soc/qcom/qcom_adsp_pwr_lmts.c
 
 diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
-index 2caadbbcf830..4a18522ecd34 100644
+index 2b524154d..e1a2d4356 100644
 --- a/drivers/soc/qcom/Kconfig
 +++ b/drivers/soc/qcom/Kconfig
-@@ -4,6 +4,17 @@
- #
- menu "Qualcomm SoC drivers"
+@@ -15,6 +15,17 @@ menuconfig QCOM_SOC
+ 
+ if QCOM_SOC
  
 +config QCOM_ADSP_PWR_LMTS
 +	tristate "Qualcomm ADSP power-limits Modern Standby notification"
@@ -55,9 +54,9 @@ index 2caadbbcf830..4a18522ecd34 100644
 +
  config QCOM_AOSS_QMP
  	tristate "Qualcomm AOSS Driver"
- 	depends on ARCH_QCOM || COMPILE_TEST
+ 	depends on MAILBOX
 diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
-index b7f1d2a57367..3be3445e73f4 100644
+index 798643be3..5c633ad26 100644
 --- a/drivers/soc/qcom/Makefile
 +++ b/drivers/soc/qcom/Makefile
 @@ -1,6 +1,7 @@
@@ -70,7 +69,7 @@ index b7f1d2a57367..3be3445e73f4 100644
  obj-$(CONFIG_QCOM_COMMAND_DB) += cmd-db.o
 diff --git a/drivers/soc/qcom/qcom_adsp_pwr_lmts.c b/drivers/soc/qcom/qcom_adsp_pwr_lmts.c
 new file mode 100644
-index 000000000000..5b09a9ad65dd
+index 000000000..5b09a9ad6
 --- /dev/null
 +++ b/drivers/soc/qcom/qcom_adsp_pwr_lmts.c
 @@ -0,0 +1,90 @@
@@ -164,6 +163,3 @@ index 000000000000..5b09a9ad65dd
 +
 +MODULE_DESCRIPTION("Qualcomm ADSP power-limits Modern Standby notification");
 +MODULE_LICENSE("GPL");
--- 
-2.56.0
-

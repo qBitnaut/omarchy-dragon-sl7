@@ -9,19 +9,22 @@ tree bindings to represent a generic VD55G family sensor.
 
 Signed-off-by: Peter Marshall <pm@petermarshall.ca>
 
+[backport note: refreshed for 7.3.7, which adds st,vd55g4 to the VD55G1
+binding (eaa329aff7). The compatible enum keeps st,vd55g4 and the
+description names VD55G0, VD55G1 and VD55G4 as the monochrome variants.]
+
 Origin: petm5 (Peter Marshall), linux-surface/kernel PR 169 / linux-media series 1169036 (v2, 2026-09-18)
 Upstream-Status: Submitted (v2); ST questions merging VD55G0 into the VD55G1 driver
 
 ---
- .../i2c/{st,vd55g1.yaml => st,vd55g.yaml}     | 30 +++++++++++++++----
+ .../devicetree/bindings/media/i2c/st,vd55g.yaml    |   30 ++++++++++++++++----
  1 file changed, 24 insertions(+), 6 deletions(-)
- rename Documentation/devicetree/bindings/media/i2c/{st,vd55g1.yaml => st,vd55g.yaml} (76%)
 
 diff --git a/Documentation/devicetree/bindings/media/i2c/st,vd55g1.yaml b/Documentation/devicetree/bindings/media/i2c/st,vd55g.yaml
 similarity index 76%
 rename from Documentation/devicetree/bindings/media/i2c/st,vd55g1.yaml
 rename to Documentation/devicetree/bindings/media/i2c/st,vd55g.yaml
-index 060ac6829..bd6feeb6c 100644
+index 58b1f9e85..978ca1bd2 100644
 --- a/Documentation/devicetree/bindings/media/i2c/st,vd55g1.yaml
 +++ b/Documentation/devicetree/bindings/media/i2c/st,vd55g.yaml
 @@ -2,19 +2,21 @@
@@ -51,7 +54,7 @@ index 060ac6829..bd6feeb6c 100644
  
   Image data is sent through MIPI CSI-2, which is configured as only 1 data
   lane. The sensor provides 4 GPIOS that can be used for external LED signal
-@@ -23,13 +25,29 @@ description: |-
+@@ -23,14 +25,30 @@ description: |-
  allOf:
    - $ref: /schemas/media/video-interface-devices.yaml#
  
@@ -75,13 +78,11 @@ index 060ac6829..bd6feeb6c 100644
      enum:
 +      - st,vd55g0
        - st,vd55g1
+       - st,vd55g4
        - st,vd65g4
      description:
--      VD55G1 is the monochrome variant, while VD65G4 is the color one.
-+      VD55G0 and VD55G1 are monochrome variants, while VD65G4 is the color variant.
+-      VD55G1 and VD55G4 are monochrome variants, while VD65G4 is a color one.
++      VD55G0, VD55G1 and VD55G4 are monochrome variants, while VD65G4 is a color one.
  
    reg:
      maxItems: 1
--- 
-2.55.0
-

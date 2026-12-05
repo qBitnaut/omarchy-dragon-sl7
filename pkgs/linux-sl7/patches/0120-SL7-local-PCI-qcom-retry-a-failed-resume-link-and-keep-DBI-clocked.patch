@@ -32,22 +32,22 @@ Origin: SL7 local, ours
 Upstream-Status: Not submitted
 
 ---
- drivers/pci/controller/dwc/pcie-qcom.c | 75 ++++++++++++++++++++++++++++---
+ drivers/pci/controller/dwc/pcie-qcom.c |   75 ++++++++++++++++++++++++++++++--
  1 file changed, 71 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
-index d62cf302d..12366d8e1 100644
+index 13c172bf4..49a7607d6 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom.c
-@@ -292,6 +292,7 @@ struct qcom_pcie {
- 	struct list_head ports;
+@@ -308,6 +308,7 @@ struct qcom_pcie {
  	struct gpio_desc *reset;
+ 	int global_irq;
  	bool use_pm_opp;
 +	unsigned int pwr_settle_ms;
  };
  
  #define to_qcom_pcie(x)		dev_get_drvdata((x)->dev)
-@@ -1384,6 +1385,10 @@ static int qcom_pcie_host_init(struct dw_pcie_rp *pp)
+@@ -1446,6 +1447,10 @@ static int qcom_pcie_host_init(struct dw_pcie_rp *pp)
  		ret = pci_pwrctrl_power_on_devices(pci->dev);
  		if (ret)
  			goto err_pwrctrl_destroy;
@@ -58,7 +58,7 @@ index d62cf302d..12366d8e1 100644
  	}
  
  	if (pcie->cfg->ops->post_init) {
-@@ -2251,6 +2256,67 @@ static int qcom_pcie_suspend_noirq(struct device *dev)
+@@ -2439,6 +2444,67 @@ static int qcom_pcie_suspend_noirq(struct device *dev)
  	return ret;
  }
  
@@ -126,7 +126,7 @@ index d62cf302d..12366d8e1 100644
  static int qcom_pcie_resume_noirq(struct device *dev)
  {
  	struct qcom_pcie *pcie;
-@@ -2282,11 +2348,12 @@ static int qcom_pcie_resume_noirq(struct device *dev)
+@@ -2470,11 +2536,12 @@ static int qcom_pcie_resume_noirq(struct device *dev)
  		}
  
  		/*

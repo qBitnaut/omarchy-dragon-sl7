@@ -27,9 +27,9 @@ Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
 Link: https://lore.kernel.org/r/20260827-hamoa_tcsr_qref_0826-v4-1-663c9d30468d@oss.qualcomm.com
 Signed-off-by: Bjorn Andersson <andersson@kernel.org>
 
-[backport note: the sm8550-tcsr.yaml hunk is rebased onto 7.2.8, where the
-x1e80100 entry sits in the single compatible enum (glymur is not yet split
-out into its own binding); the new qcom,x1e80100-tcsr.yaml is unchanged.]
+[backport note: the sm8550-tcsr.yaml hunk is rebased onto 7.3.7, where the
+x1e80100 entry sits in the first item list of a oneOf compatible (the
+maili/hawi list follows it); the new qcom,x1e80100-tcsr.yaml is unchanged.]
 
 Origin: qcom/linux clk-for-7.4 fcbd3151c9be (linux-next); Qiang Yu, hamoa_tcsr_qref_0826 v4 patch 2
 Upstream-Status: In linux-next, qcom clk-for-7.4, queued for 7.4 (backport)
@@ -43,14 +43,14 @@ Upstream-Status: In linux-next, qcom clk-for-7.4, queued for 7.4 (backport)
 diff --git a/Documentation/devicetree/bindings/clock/qcom,sm8550-tcsr.yaml b/Documentation/devicetree/bindings/clock/qcom,sm8550-tcsr.yaml
 --- a/Documentation/devicetree/bindings/clock/qcom,sm8550-tcsr.yaml
 +++ b/Documentation/devicetree/bindings/clock/qcom,sm8550-tcsr.yaml
-@@ -37,7 +37,6 @@ properties:
-           - qcom,sm8550-tcsr
-           - qcom,sm8650-tcsr
-           - qcom,sm8750-tcsr
--          - qcom,x1e80100-tcsr
-       - const: syscon
- 
-   clocks:
+@@ -36,7 +36,6 @@ properties:
+               - qcom,sm8550-tcsr
+               - qcom,sm8650-tcsr
+               - qcom,sm8750-tcsr
+-              - qcom,x1e80100-tcsr
+           - const: syscon
+       - items:
+           - enum:
 diff --git a/Documentation/devicetree/bindings/clock/qcom,x1e80100-tcsr.yaml b/Documentation/devicetree/bindings/clock/qcom,x1e80100-tcsr.yaml
 new file mode 100644
 index 000000000000..8163c679fc54
