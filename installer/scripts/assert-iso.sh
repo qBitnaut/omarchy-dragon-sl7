@@ -3,7 +3,8 @@
 # Assertions on a freshly built installer ISO (CI, and runnable locally).
 #   - the live UKI omarchy-live.efi and the linux-sl7 kernel/initramfs are in the ISO
 #   - the live root carries linux-sl7 modules and our drop-ins, and no other kernel
-#   - the offline mirror holds every package the Surface Laptop 7 profile installs
+#   - the offline mirror holds every package the Surface Laptop 7 profile installs,
+#     with the empty placeholder for microsoft-surface-laptop-7-firmware
 #   - no Microsoft firmware anywhere: no qcom/<soc>/microsoft/ or .../Romulus/
 #     path in the ISO tree, the live root, or any package of the offline mirror
 #     (linux-firmware's own qcom/x1e80100/X1E80100-Romulus-tplg.bin is fine)
@@ -99,6 +100,14 @@ ai="$(find "$mdir" -maxdepth 1 -name 'archinstall-[0-9]*.pkg.tar.*' ! -name '*.s
 case "$ai" in
 archinstall-4.4-*) ;;
 *) bad "offline mirror archinstall is '$ai', the orchestrator needs 4.4" ;;
+esac
+# omarchy-surface-sl7 depends on microsoft-surface-laptop-7-firmware; on the ISO
+# that must be our empty placeholder (version 0, installer/placeholder-pkgs),
+# never Omarchy's package of Microsoft firmware.
+fwp="$(find "$mdir" -maxdepth 1 -name 'microsoft-surface-laptop-7-firmware-[0-9]*.pkg.tar.*' ! -name '*.sig' -printf '%f\n')"
+case "$fwp" in
+microsoft-surface-laptop-7-firmware-0-*-any.pkg.tar.*) ;;
+*) bad "offline mirror microsoft-surface-laptop-7-firmware is '$fwp', expected the version 0 placeholder" ;;
 esac
 n=0
 : >"$work/pkg-files.txt"

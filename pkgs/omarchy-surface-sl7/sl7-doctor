@@ -181,6 +181,11 @@ stock_initramfs surface-laptop-7-initramfs.conf "SAM keyboard modules" \
   surface_aggregator surface_aggregator_registry surface_hid_core surface_hid
 # END stock-initramfs
 
+# Firmware. The DSP images may come from our installer (firmware/updates) or
+# from microsoft-surface-laptop-7-firmware (.xz in firmware). The zap shader
+# must be ours in updates/: that package ships the Surface Pro 11's, which
+# loads when ours is missing.
+# BEGIN firmware
 fw_ok() { # path under qcom/
   local sfx d
   for d in "$fw_root/updates" "$fw_root"; do
@@ -191,9 +196,26 @@ fw_ok() { # path under qcom/
   return 1
 }
 ms=qcom/x1e80100/microsoft
-for f in $ms/qcdxkmsuc8380.mbn $ms/Romulus/qcadsp8380.mbn $ms/Romulus/qccdsp8380.mbn; do
-  if fw_ok "$f"; then pass "firmware ${f##*/}"; else fail "firmware ${f##*/} missing (omarchy-surface-sl7-firmware)"; fi
+if [[ -f $fw_root/updates/$ms/qcdxkmsuc8380.mbn ]]; then
+  pass "firmware qcdxkmsuc8380.mbn (the Surface Laptop 7's, in firmware/updates)"
+elif fw_ok "$ms/qcdxkmsuc8380.mbn"; then
+  warn "firmware qcdxkmsuc8380.mbn: only a packaged copy (microsoft-surface-laptop-7-firmware ships the Surface Pro 11's); install the SL7's with omarchy-surface-sl7-firmware"
+else
+  fail "firmware qcdxkmsuc8380.mbn missing (omarchy-surface-sl7-firmware)"
+fi
+for f in $ms/Romulus/qcadsp8380.mbn $ms/Romulus/qccdsp8380.mbn; do
+  if fw_ok "$f"; then pass "firmware ${f##*/}"; else fail "firmware ${f##*/} missing (microsoft-surface-laptop-7-firmware)"; fi
 done
+# The package itself. A laptop installed from the offline ISO has an empty
+# placeholder of that name (version 0: the ISO carries no Microsoft firmware)
+# until the first online omarchy update replaces it.
+fw_pkg=$("${pacman_bin:-pacman}" -Q microsoft-surface-laptop-7-firmware 2>/dev/null | awk '{print $2}')
+if [[ $fw_pkg == 0-* ]]; then
+  printf 'INFO  %s\n' "firmware: microsoft-surface-laptop-7-firmware is the offline installer's placeholder; the next omarchy update replaces it with Omarchy's package (the files in firmware/updates are used meanwhile)"
+elif [[ -z $fw_pkg ]] && command -v "${pacman_bin:-pacman}" >/dev/null 2>&1; then
+  warn "microsoft-surface-laptop-7-firmware is not installed (a dependency of omarchy-surface-sl7); run: omarchy-pkg-add microsoft-surface-laptop-7-firmware"
+fi
+# END firmware
 
 for id in 0C77 0C6E; do
   active=0 seen=0
