@@ -1,13 +1,18 @@
 _sl7_dir=/usr/lib/omarchy-surface-sl7
 _sl7_fw=/usr/lib/firmware
 
+# The Surface Laptop 7's own zap shader, which only our installer puts in
+# updates/. microsoft-surface-laptop-7-firmware (a dependency) has the DSP
+# images and the Surface Pro 11's zap shader.
 _sl7_firmware_present() {
-  local suffix
-  for suffix in '' .zst .xz; do
-    [[ -f $_sl7_fw/updates/qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn$suffix ||
-      -f $_sl7_fw/qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn$suffix ]] && return 0
-  done
-  return 1
+  [[ -f $_sl7_fw/updates/qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn ]]
+}
+
+# Our installer used to copy the DSP images into updates/; the firmware package
+# ships the same bytes. Move the copies that match out of the firmware path.
+_sl7_firmware_dupes() {
+  [[ -d $_sl7_fw/updates/qcom/x1e80100/microsoft/Romulus ]] || return 0
+  /usr/bin/omarchy-surface-sl7-firmware --retire-duplicates || true
 }
 
 # Generate the front camera tuning from the user's own Surface driver package
@@ -138,10 +143,12 @@ _sl7_setup() {
     echo "  /etc/limine-entry-tool.d/omarchy-surface-sl7.conf sets ENABLE_UKI=yes; remove the line in /etc/default/limine if the entry still lacks a UKI."
   fi
 
+  _sl7_firmware_dupes || true
+
   if ! _sl7_firmware_present; then
-    echo "omarchy-surface-sl7: Surface Laptop 7 GPU/DSP firmware is not installed."
-    echo "  It is Microsoft/Qualcomm licensed and cannot ship in a package. Without it the"
-    echo "  panel stays black after the initramfs. Fetch the driver MSI (download id 106120):"
+    echo "omarchy-surface-sl7: the Surface Laptop 7's own GPU zap shader and video firmware are not installed."
+    echo "  microsoft-surface-laptop-7-firmware's Surface Pro 11 zap shader is used meanwhile, and"
+    echo "  hardware video waits for qcvss8380.mbn. Fetch the driver MSI (download id 106120):"
     echo "    https://www.microsoft.com/en-us/download/details.aspx?id=106120"
     echo "  then run:"
     echo "    sudo omarchy-surface-sl7-firmware --from-msi SurfaceLaptop7_ARM_Win11_26100_26.091.9400.0.msi"

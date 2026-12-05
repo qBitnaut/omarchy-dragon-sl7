@@ -26,24 +26,38 @@ msi_url="$msi_base_url/$msi_name"
 # Plain files: linux-sl7 reads plain, .zst and .xz, but the DSP remoteproc
 # loader and the initramfs hook are simplest with uncompressed files.
 dest_root=${OMARCHY_SL7_FW_ROOT:-/usr/lib/firmware/updates/qcom/x1e80100/microsoft}
+# Where packaged firmware (microsoft-surface-laptop-7-firmware, .xz) lives, and
+# where --retire-duplicates moves our copies of the same bytes to.
+pkg_root=${OMARCHY_SL7_FW_PKG_ROOT:-/usr/lib/firmware/qcom/x1e80100/microsoft}
+retired_root=${OMARCHY_SL7_FW_RETIRED:-/var/lib/omarchy-surface-sl7/retired-firmware}
 
 # kind  sha256  path relative to qcom/x1e80100/microsoft/  msi dir under SurfaceUpdate
 # "req" files must be present; "opt" files are installed if present. The Iris
 # image (qcvss8380.mbn) is "opt" so a directory staged before it was added still
 # installs; only hardware video decode and encode wait for it.
+# "+pkg": microsoft-surface-laptop-7-firmware (a dependency) ships the same
+# bytes. Such a file is skipped while the packaged copy matches the sha256 here,
+# and installed as before otherwise. Not "+pkg": the zap shader (the package has
+# the Surface Pro 11's, ours is the Surface Laptop 7's) and qcvss8380.mbn (the
+# package's is from a newer MSI that has not been tested with linux-sl7's Iris).
+# Our copies under updates/ load first, so those two stay ours.
 manifest=(
   "req b526e365b644b019b4866d0eec9544de6aa61975a7ab7086af6ea4ee4f7ef8c7 qcdxkmsuc8380.mbn qcdx8380"
-  "req 3a0240f9a1c0c43b657959b1bf10433a1a9793eb5c4af9f6beff8644c174f5a0 Romulus/qcadsp8380.mbn proextadsp8380"
-  "req b03f066e2645dbe35a33a08a91312842f5cee3676cac3e111f1f3dabd1cf4e9e Romulus/adsp_dtbs.elf proextadsp8380"
-  "req 4a67a03367f2eff2f8a0e867ca25d2bf2fcd5aee3e41e2c9f436c804e257c789 Romulus/qccdsp8380.mbn qcnspmcdmextcdsp8380"
-  "req 93941f040da14b8305d39579686d886706d22954a538b03da676c1aaa191797f Romulus/cdsp_dtbs.elf qcnspmcdmextcdsp8380"
+  "req+pkg 3a0240f9a1c0c43b657959b1bf10433a1a9793eb5c4af9f6beff8644c174f5a0 Romulus/qcadsp8380.mbn proextadsp8380"
+  "req+pkg b03f066e2645dbe35a33a08a91312842f5cee3676cac3e111f1f3dabd1cf4e9e Romulus/adsp_dtbs.elf proextadsp8380"
+  "req+pkg 4a67a03367f2eff2f8a0e867ca25d2bf2fcd5aee3e41e2c9f436c804e257c789 Romulus/qccdsp8380.mbn qcnspmcdmextcdsp8380"
+  "req+pkg 93941f040da14b8305d39579686d886706d22954a538b03da676c1aaa191797f Romulus/cdsp_dtbs.elf qcnspmcdmextcdsp8380"
   "opt 121d6864e5b8408f5c43d211f1634b59a6fb333c98c880cdbcd1bcb9f3c7e2f4 Romulus/qcvss8380.mbn qcdx8380"
-  "opt e9ba7199626b0c03f2ec02822d744f678ad567fe0625a28fe5f5908b7281e9db Romulus/adspr.jsn proextadsp8380"
-  "opt 19b1396b5e2c0d14fb8a4eb8e47181df7f62989f4af519b439cf0ee45a46f76e Romulus/adsps.jsn proextadsp8380"
-  "opt d65dc1aedce2c1131da8ffaed7dcffc05cc9c58da491e0c39acb2ac5b3f4bc1d Romulus/adspua.jsn proextadsp8380"
-  "opt b8aad1d149128f414eb1fd6fcbb6e0a5b7dabcd2cba001599e1ce9a0e2e291a4 Romulus/battmgr.jsn proextadsp8380"
-  "opt 7e46c515ab1bb012768be6e961eca69b1c8aad9af1cbac886b3b5ae8d4228f64 Romulus/cdspr.jsn qcnspmcdmextcdsp8380"
+  "opt+pkg e9ba7199626b0c03f2ec02822d744f678ad567fe0625a28fe5f5908b7281e9db Romulus/adspr.jsn proextadsp8380"
+  "opt+pkg 19b1396b5e2c0d14fb8a4eb8e47181df7f62989f4af519b439cf0ee45a46f76e Romulus/adsps.jsn proextadsp8380"
+  "opt+pkg d65dc1aedce2c1131da8ffaed7dcffc05cc9c58da491e0c39acb2ac5b3f4bc1d Romulus/adspua.jsn proextadsp8380"
+  "opt+pkg b8aad1d149128f414eb1fd6fcbb6e0a5b7dabcd2cba001599e1ce9a0e2e291a4 Romulus/battmgr.jsn proextadsp8380"
+  "opt+pkg 7e46c515ab1bb012768be6e961eca69b1c8aad9af1cbac886b3b5ae8d4228f64 Romulus/cdspr.jsn qcnspmcdmextcdsp8380"
 )
+# Tests only: a manifest file in the same format.
+if [[ -n ${OMARCHY_SL7_FW_MANIFEST:-} ]]; then
+  mapfile -t manifest <"$OMARCHY_SL7_FW_MANIFEST"
+fi
 
 usage() {
   cat <<USAGE
@@ -52,6 +66,7 @@ Usage:
   $prog --from-msi FILE  [--no-rebuild] [--allow-unverified]
   $prog --status
   $prog --list
+  $prog --retire-duplicates
 
   --from DIR        DIR holds the staged layout
                     qcom/x1e80100/microsoft/{qcdxkmsuc8380.mbn,Romulus/*}
@@ -65,6 +80,12 @@ Usage:
                     and a wrong file only fails at boot.
   --status          show which firmware files are installed and verified
   --list            print the embedded sha256 list
+  --retire-duplicates
+                    move our copies of the DSP files that
+                    microsoft-surface-laptop-7-firmware ships with the same
+                    bytes out of the firmware path, to $retired_root
+                    (only copies that match the sha256 list, only when the
+                    packaged copy matches too)
 
 Firmware is installed to $dest_root
 Get the MSI ($msi_version, sha256 $msi_sha256):
@@ -83,6 +104,29 @@ die() {
 }
 
 hash_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+# packaged_ok REL SUM: the packaged copy of REL (plain, .zst or .xz, in the
+# kernel's order) decompresses to SUM.
+packaged_ok() {
+  local rel=$1 sum=$2 f
+  if [[ -f $pkg_root/$rel && ! -L $pkg_root/$rel ]]; then
+    [[ $(hash_of "$pkg_root/$rel") == "$sum" ]]
+    return
+  fi
+  f=$pkg_root/$rel.zst
+  if [[ -f $f && ! -L $f ]]; then
+    command -v zstd >/dev/null 2>&1 || return 1
+    [[ $(zstd -dc -- "$f" 2>/dev/null | sha256sum | cut -d' ' -f1) == "$sum" ]]
+    return
+  fi
+  f=$pkg_root/$rel.xz
+  if [[ -f $f && ! -L $f ]]; then
+    command -v xz >/dev/null 2>&1 || return 1
+    [[ $(xz -dc -- "$f" 2>/dev/null | sha256sum | cut -d' ' -f1) == "$sum" ]]
+    return
+  fi
+  return 1
+}
 
 # The front camera tuning (Microsoft's Chromatix file) is not firmware and is not
 # installed anywhere the system reads. It is kept under /var/lib so that
@@ -117,13 +161,42 @@ status() {
     read -r kind sum rel _dir <<<"$entry"
     if [[ -f $dest_root/$rel ]]; then
       if [[ $(hash_of "$dest_root/$rel") == "$sum" ]]; then state="ok"; else state="CHECKSUM MISMATCH"; fi
+    elif [[ $kind == *+pkg ]] && packaged_ok "$rel" "$sum"; then
+      state="ok (microsoft-surface-laptop-7-firmware)"
     else
       state="missing"
-      [[ $kind == req ]] && missing=1
+      [[ $kind == req* ]] && missing=1
     fi
-    printf '%-4s %-28s %s\n' "$kind" "$rel" "$state"
+    printf '%-7s %-28s %s\n' "$kind" "$rel" "$state"
   done
   return "$missing"
+}
+
+# Move our updates/ copy of each "+pkg" file out of the firmware path when it is
+# the pinned file and the packaged copy holds the same bytes. Anything else
+# (a different copy, a symlink, no packaged copy) stays where it is.
+retire_duplicates() {
+  local entry kind sum rel _dir copy moved=0
+  for entry in "${manifest[@]}"; do
+    read -r kind sum rel _dir <<<"$entry"
+    [[ $kind == *+pkg ]] || continue
+    copy=$dest_root/$rel
+    [[ -f $copy && ! -L $copy ]] || continue
+    if [[ $(hash_of "$copy") != "$sum" ]]; then
+      echo "$prog: keeping $copy: not the pinned file"
+      continue
+    fi
+    if ! packaged_ok "$rel" "$sum"; then
+      echo "$prog: keeping $copy: microsoft-surface-laptop-7-firmware has no matching copy"
+      continue
+    fi
+    install -d -m 0755 "$(dirname "$retired_root/$rel")"
+    mv -f -- "$copy" "$retired_root/$rel"
+    echo "retired $copy (microsoft-surface-laptop-7-firmware ships the same bytes; kept in $retired_root)"
+    moved=1
+  done
+  ((moved)) || echo "$prog: no duplicate firmware to retire"
+  return 0
 }
 
 # check_one SRC KIND SUM REL: verify SRC; on success queue it for install.
@@ -131,12 +204,16 @@ queue_src=()
 queue_rel=()
 check_one() {
   local src=$1 kind=$2 sum=$3 rel=$4 actual
+  if [[ $kind == *+pkg ]] && packaged_ok "$rel" "$sum"; then
+    echo "skipping $rel: microsoft-surface-laptop-7-firmware ships the same file"
+    return 0
+  fi
   if [[ -L $src ]]; then
     echo "$prog: refusing a symbolic link: $rel" >&2
     return 1
   fi
   if [[ ! -f $src ]]; then
-    if [[ $kind == req ]]; then
+    if [[ $kind == req* ]]; then
       echo "$prog: required file missing: $rel" >&2
       return 1
     fi
@@ -201,6 +278,10 @@ while (($#)); do
       action=list
       shift
       ;;
+    --retire-duplicates)
+      action=retire
+      shift
+      ;;
     -h | --help)
       usage
       exit 0
@@ -219,6 +300,13 @@ case $action in
     ;;
   list)
     printf '%s\n' "${manifest[@]}"
+    exit 0
+    ;;
+  retire)
+    if ((EUID != 0)) && [[ -z ${OMARCHY_SL7_FW_ROOT:-} ]]; then
+      die "run as root (sudo $prog --retire-duplicates)"
+    fi
+    retire_duplicates
     exit 0
     ;;
 esac

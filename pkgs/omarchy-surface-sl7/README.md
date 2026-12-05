@@ -25,8 +25,10 @@ also what runs Omarchy's migrations and hooks. Packages from the omarchy-sl7 rep
 through the same `omarchy update`.
 
 **No firmware is in this package.** The Microsoft/Qualcomm files are installed on the
-target by `qcom-firmware-extract` (a dependency, used by the installer) or by
-`omarchy-surface-sl7-firmware` (item 7, manual fallback).
+target by Omarchy's `microsoft-surface-laptop-7-firmware` (a dependency since pkgrel 72: the
+ADSP and CDSP images and their `.jsn` files), `qcom-firmware-extract` (a dependency, used by
+the installer) and `omarchy-surface-sl7-firmware` (item 7: the SL7's own zap shader and the
+Iris video firmware).
 
 ## What it installs
 
@@ -217,10 +219,27 @@ omarchy-surface-sl7-firmware --status
 ```
 
 Installs uncompressed into `/usr/lib/firmware/updates/qcom/x1e80100/microsoft/`: the zap
-shader `qcdxkmsuc8380.mbn` (in `microsoft/`, not `Romulus/`), `Romulus/{qcadsp8380.mbn,
-adsp_dtbs.elf,qccdsp8380.mbn,cdsp_dtbs.elf}` (required) and `Romulus/*.jsn` plus the Iris video
+shader `qcdxkmsuc8380.mbn` (in `microsoft/`, not `Romulus/`, required) and the Iris video
 firmware `Romulus/qcvss8380.mbn` (optional, see 7b). `updates/` is searched before
 `/usr/lib/firmware`, so the kernel finds it at `qcom/x1e80100/microsoft/Romulus/qcvss8380.mbn`.
+
+The DSP files, `Romulus/{qcadsp8380.mbn,adsp_dtbs.elf,qccdsp8380.mbn,cdsp_dtbs.elf}` and
+`Romulus/{adspr,adsps,adspua,battmgr,cdspr}.jsn`, come from Omarchy's
+`microsoft-surface-laptop-7-firmware` (a dependency since pkgrel 72), compressed as `.xz` under
+`/usr/lib/firmware/qcom/x1e80100/microsoft/`. Its recipe pins each one to the same sha256 as our
+list, so the bytes are the same (linux-sl7 has `CONFIG_FW_LOADER_COMPRESS_XZ`). The installer
+skips such a file while the packaged copy decompresses to the pinned sha256 and installs it as
+before otherwise (status: `ok (microsoft-surface-laptop-7-firmware)`). The upgrade to pkgrel 72
+runs `omarchy-surface-sl7-firmware --retire-duplicates`. It moves our earlier `updates/` copies
+of those nine files to `/var/lib/omarchy-surface-sl7/retired-firmware/`, but only the ones that
+match the pinned sha256 and only when the packaged copy matches too. To put them back:
+`sudo cp -a /var/lib/omarchy-surface-sl7/retired-firmware/. /usr/lib/firmware/updates/qcom/x1e80100/microsoft/`.
+
+Two files stay ours, in `updates/`, ahead of the package's. The zap shader: the package
+installs the Surface Pro 11's copy (`c89711a6...`), ours is the Surface Laptop 7's
+(`b526e365...`). `qcvss8380.mbn`: the package's (`d52c2887...`) comes from the newer MSI
+26.101.6391.0 and has not been tested with linux-sl7's Iris driver. Ours (`121d6864...`) is the
+one hardware decode and encode were verified with (7b).
 Each file is checked against an embedded sha256 list (identical in MSI 26.091.9400.0 and
 26.053.36539.0, the two known packages) before
 anything is installed (all-or-nothing); `--allow-unverified` overrides for a newer MSI.
@@ -787,7 +806,7 @@ running kernel and DT, 3 cpufreq policies, SAM
 modules in the initramfs (from `/boot/initramfs-linux-sl7*.img`, or with a UKI from its
 `.initrd` PE section, copied to a temp file for `lsinitcpio`; INFO when the UKI cannot be read
 as this user or has no `.initrd`), Omarchy's generated initramfs drop-ins (item 1: WARN when one
-is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware, iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
+is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware (the zap shader must be the SL7's in `updates/`: WARN when only the packaged Surface Pro 11 copy is there; the DSP images from either place), iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
 must list romulus13; while `linux-sl7` is installed it must be `/boot/dtbs/qcom`'s copy, identical
 to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL), no active
 `surface_device_modules.conf`, the Wi-Fi and Bluetooth addresses (item 5), Pro Audio guard, and the power mode (current source, caps
@@ -1228,7 +1247,8 @@ laptop, until it finishes. `lspci` comes from the optional `pciutils`.
 
 `post_install`/`post_upgrade`: remove the legacy keyboard-neutralise unit link, update the DTBs and UKI
 block, put linux-sl7 first in BOOT_ORDER, warn about `ENABLE_UKI=no`, print the firmware instructions when the zap
-shader is absent, then rebuild with `limine-mkinitcpio` (or `mkinitcpio -P`). The rebuild
+shader is absent from `updates/`, retire the DSP copies that `microsoft-surface-laptop-7-firmware`
+duplicates (item 7), then rebuild with `limine-mkinitcpio` (or `mkinitcpio -P`). The rebuild
 is skipped in a chroot (pacstrap/mkarchiso; the installer builds the image) and when
 `OMARCHY_SL7_SKIP_REBUILD` is set. Failures never fail the transaction.
 
@@ -1276,7 +1296,10 @@ Verified here (x86 host, no SL7):
 - Every module in item 1 exists in the `linux-sl7-7.2.8-1` package, as a module.
 - `omarchy-surface-sl7-firmware`: `--from` and `--from-msi` (stubbed `msiextract` over the
   real extracted MSI tree), checksum pass/fail, all-or-nothing install, against the real
-  hashes.
+  hashes. `tests/firmware.sh`: skipping the files `microsoft-surface-laptop-7-firmware` ships
+  (`.xz`, same bytes), `--retire-duplicates`, and the doctor's firmware block, on fake files.
+- The nine DSP sha256 values in `microsoft-surface-laptop-7-firmware` 20261115-1's recipe
+  equal ours; the zap shader and `qcvss8380.mbn` differ (item 7).
 - `update-uki-dtbs` (`tests/update-uki-dtbs.sh`: copy, Omarchy's writer pinned to
   `/boot/dtbs/qcom`, the boot pre-hook's caller filter and exit 0, the fallback block), the neutraliser,
   `restart-iptsd` hidraw matching and the `sl7-firmware` hook's file selection, all
