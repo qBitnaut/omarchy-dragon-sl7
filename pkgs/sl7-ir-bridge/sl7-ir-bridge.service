@@ -1,7 +1,9 @@
 [Unit]
 Description=SL7 IR camera bridge (CAMSS to v4l2loopback, on demand)
 Documentation=file:///usr/share/doc/sl7-ir-bridge/README.md
-After=systemd-modules-load.service systemd-udevd.service
+# dbus.socket: the bridge watches logind's PrepareForSleep on the system bus
+# (ordering only; without a bus it runs without sleep protection)
+After=systemd-modules-load.service systemd-udevd.service dbus.socket
 Wants=systemd-modules-load.service
 StartLimitIntervalSec=0
 
@@ -43,6 +45,10 @@ ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=default
 ProcSubset=pid
+# AF_UNIX for the journal and the system bus (/run/dbus/system_bus_socket, a
+# path socket: it works inside PrivateNetwork's namespace and under
+# ProtectSystem=strict, connect() needs no writable mount). test_unit.sh
+# guards that nothing here takes the bus away.
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes
 RestrictRealtime=yes

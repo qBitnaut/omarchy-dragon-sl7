@@ -12,12 +12,12 @@
 
 pkgname=sl7-ir-bridge
 pkgver=0.1.0
-pkgrel=11
+pkgrel=12
 pkgdesc='On-demand bridge from the Surface Laptop 7 IR camera to a v4l2loopback device (GREY 644x604) for face unlock'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 license=('MIT')
-depends=('glibc' 'kmod' 'systemd')
+depends=('glibc' 'kmod' 'systemd' 'systemd-libs')
 makedepends=('gcc' 'make' 'linux-api-headers')
 optdepends=('linux-sl7: kernel with the v4l2loopback module and the IR strobe timing (7.2.8-22 or later)'
             'v4l-utils: v4l2-ctl and media-ctl for debugging')
@@ -37,8 +37,13 @@ source=('Makefile'
 	'ir_repack.h'
 	'ir_trust.c'
 	'ir_trust.h'
+	'ir_sleep.c'
+	'ir_sleep.h'
+	'ir_logind.c'
+	'ir_logind.h'
 	'test_repack.c'
 	'test_trust.c'
+	'test_sleep.c'
 	'test_unit.sh'
 	'sl7-ir-bridge.service'
 	'71-sl7-ir-bridge.rules'
@@ -49,7 +54,7 @@ source=('Makefile'
 	'LICENSE')
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
 	'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-	'SKIP' 'SKIP' 'SKIP' 'SKIP')
+	'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
 	make
