@@ -40,6 +40,8 @@ optdepends=('linux-sl7: the Surface Laptop 7 kernel (7.2.8-3 or later); the add-
 # microsoft-surface-snapdragon-addresses (Wi-Fi and Bluetooth addresses) is a
 # dependency instead: the migration already counted it as installed through our
 # old provides and will not run again, so depends is what installs it.
+# It holds no firmware, so the offline installer ISO carries it: the ISO
+# build's pacman -Syw takes it from [omarchy] (installer/scripts/assert-iso.sh).
 provides=('microsoft-surface-laptop-7-support')
 conflicts=('microsoft-surface-laptop-7-support')
 backup=('etc/mkinitcpio.conf.d/zz-omarchy-surface-sl7.conf'
