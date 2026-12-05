@@ -111,7 +111,6 @@ jobs:
             usr/bin/omarchy-surface-sl7-firmware \
             usr/lib/omarchy-surface-sl7/camera-stage \
             usr/lib/systemd/system/omarchy-surface-sl7-camera-stage.service \
-            usr/bin/sl7-mac \
             usr/bin/sl7-doctor \
             usr/bin/omarchy-sl7-repo-ensure \
             etc/pacman.d/omarchy-sl7.conf \

@@ -86,9 +86,45 @@ _sl7_legacy_neutralize() {
   return 0
 }
 
+# sl7-mac is retired: microsoft-surface-snapdragon-addresses (a dependency) sets
+# the same addresses (Wi-Fi = UEFI MacAddressEmulationAddress - 2, Bluetooth
+# - 1). Carry an ETH_MAC= override in /etc/default/sl7-mac (the variable's
+# value, base+2) over to that package's per-radio files, unless they exist, and
+# drop an /etc enable link left for the removed sl7-wifi-mac.service. The old
+# runtime .link under /run sets the same Wi-Fi address and is gone at reboot.
+_sl7_mac_migrate() {
+  local etc=${OMARCHY_SL7_ETC:-/etc} eth hex wifi bt
+  rm -f "$etc/systemd/system/sysinit.target.wants/sl7-wifi-mac.service"
+  [[ -r $etc/default/sl7-mac ]] || return 0
+  eth=$(sed -n 's/^[[:space:]]*ETH_MAC=["'\'']\{0,1\}\([0-9A-Fa-f:]*\)["'\'']\{0,1\}[[:space:]]*$/\1/p' \
+    "$etc/default/sl7-mac" | tail -n1)
+  hex=${eth//:/}
+  if [[ ! $eth =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || (((16#$hex & 16#ffffff) < 2)); then
+    [[ -z $eth ]] || echo "omarchy-surface-sl7: ignoring ETH_MAC=$eth in $etc/default/sl7-mac (not a usable address)." >&2
+    return 0
+  fi
+  printf -v wifi '%012X' $((16#$hex - 2))
+  printf -v bt '%012X' $((16#$hex - 1))
+  wifi=$(sed 's/../&:/g; s/:$//' <<<"$wifi")
+  bt=$(sed 's/../&:/g; s/:$//' <<<"$bt")
+  if [[ ! -e $etc/surface-wifi-address.conf ]]; then
+    printf '# From ETH_MAC=%s in /etc/default/sl7-mac (omarchy-surface-sl7 migration).\nSURFACE_WIFI_ADDRESS=%s\n' \
+      "$eth" "$wifi" >"$etc/surface-wifi-address.conf"
+    echo "omarchy-surface-sl7: wrote SURFACE_WIFI_ADDRESS=$wifi to $etc/surface-wifi-address.conf (from $etc/default/sl7-mac)."
+  fi
+  if [[ ! -e $etc/surface-bluetooth-address.conf ]]; then
+    printf '# From ETH_MAC=%s in /etc/default/sl7-mac (omarchy-surface-sl7 migration).\nSURFACE_BLUETOOTH_PUBLIC_ADDRESS=%s\n' \
+      "$eth" "$bt" >"$etc/surface-bluetooth-address.conf"
+    echo "omarchy-surface-sl7: wrote SURFACE_BLUETOOTH_PUBLIC_ADDRESS=$bt to $etc/surface-bluetooth-address.conf (from $etc/default/sl7-mac)."
+  fi
+  echo "omarchy-surface-sl7: $etc/default/sl7-mac is no longer read; remove it when convenient."
+  return 0
+}
+
 _sl7_setup() {
   _sl7_repo
   _sl7_legacy_neutralize
+  _sl7_mac_migrate || true
   "$_sl7_dir/ath12k-board-update" || true
   "$_sl7_dir/update-uki-dtbs" || true
   "$_sl7_dir/set-boot-order" || true

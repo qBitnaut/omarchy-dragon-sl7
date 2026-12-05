@@ -38,6 +38,6 @@ KERNEL_CMDLINE[default]+=" cpufreq.default_governor=schedutil fw_devlink.sync_st
 ENABLE_UKI=yes
 CONF
 
-  # Factory Wi-Fi/Bluetooth addresses from UEFI (valeronm/sl7-mac).
-  systemctl enable sl7-wifi-mac.service
+  # Factory Wi-Fi/Bluetooth addresses from UEFI.
+  omarchy-pkg-add microsoft-surface-snapdragon-addresses
 fi
