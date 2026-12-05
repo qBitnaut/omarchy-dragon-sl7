@@ -38,19 +38,27 @@ warn() { if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::warning title=repo-build:
 # [A-Za-z0-9._-] in asset names, which would break the database entries.
 "$root/pkgs/linux-sl7/scripts/guard-artifacts.sh" "$pool"
 rm -f -- *-debug-*.pkg.tar.* omarchy-sl7.db* omarchy-sl7.files* ./*.old .assets
+# A package with an epoch (iptsd, epoch=1) is named <name>-<epoch>:<ver>-<rel>-<arch>
+# by makepkg. The colon becomes a dot (the producer workflows already do this for
+# their artifacts); the database lists the file under that name and pacman takes
+# the version, epoch included, from the database.
+for f in *:*.pkg.tar.*; do
+	mv -f -- "$f" "${f//:/.}"
+	echo "repo-build: renamed $f to ${f//:/.}"
+done
 for f in *.pkg.tar.*; do
 	[[ $f =~ ^[A-Za-z0-9._-]+$ ]] || { echo "repo-build: asset name would be rewritten by GitHub: $f" >&2; exit 1; }
 	case $f in *.sig) ;; *.pkg.tar.zst) ;; *) echo "repo-build: unexpected file $f" >&2; exit 1 ;; esac
 done
 
-# 2. newest KEEP versions per package name (version from .PKGINFO, vercmp order)
+# 2. newest KEEP versions per package name (version from .PKGINFO, epoch included,
+# vercmp order)
 pkg_field() { bsdtar -xOf "$1" .PKGINFO | awk -F' = ' -v k="$2" '$1 == k { print $2; exit }'; }
 records=()
 for f in *.pkg.tar.zst; do
 	n="$(pkg_field "$f" pkgname)"
 	v="$(pkg_field "$f" pkgver)"
 	[[ -n $n && -n $v ]] || { echo "repo-build: no pkgname/pkgver in $f" >&2; exit 1; }
-	[[ $v != *:* ]] || { echo "repo-build: epoch in $f (asset name would change)" >&2; exit 1; }
 	records+=("$n $v $f")
 done
 mapfile -t names < <(printf '%s\n' "${records[@]}" | awk '{print $1}' | sort -u)

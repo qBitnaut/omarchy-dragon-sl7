@@ -7,10 +7,18 @@ Arch Linux ARM (aarch64).
 
 The SL7 touchpad (HID-over-SPI `045E:0C77`, ACPI `MSHW0238`, Sensel-based) sends
 raw heatmaps, not finished HID touchpad reports. iptsd turns them into a uinput
-touchpad. Upstream `linux-surface/iptsd` v3.1.0 (2025-12-29) lacks the SL7 fixes
+touchpad. Upstream `linux-surface/iptsd` (v3.1.1, 2026-10-18) lacks the SL7 fixes
 (physical click on the Sensel haptic pad, button debounce, palm-suppression click
 leak, recovery after sleep when hidraw persists), which live in the
-`alex-lentz/iptsd` fork. Arch/ALARM ship upstream `iptsd` only.
+`alex-lentz/iptsd` fork. Arch/ALARM/Omarchy ship upstream `iptsd` only (3.1.1-2).
+
+This build is upstream v3.1.1 plus the fork's changes as patch
+`0000-alex-lentz-fork-sl7-touchpad.patch` plus our patches 0001-0010. v3.1.1 changed
+only CI, packaging metadata and the meson wrap files against v3.1.0 (no code; the
+wraps are unused with `--wrap-mode=nofallback`), so all eleven patches apply to it
+with no offset or fuzz, and the patched `src/` and `etc/` are byte for byte those of
+the previous build (fork tree at `3663e96` plus 0001-0010). No patch was dropped:
+none of them is in upstream 3.1.1.
 
 ## Why the package is called iptsd
 
@@ -24,8 +32,21 @@ is unchanged), with `provides=iptsd-sl7`, `conflicts=iptsd-sl7` and
 `replaces=iptsd-sl7`. `[omarchy-sl7]` is listed above Omarchy's repositories,
 so the name `iptsd` resolves to this build, and `omarchy-surface-sl7` depends
 on plain `iptsd` (no version), so Omarchy's stock `iptsd` satisfies it too (see
-the trial below). There is no epoch; the version (`3.1.0.r20260717`) sorts above
-Omarchy's `3.1.0`.
+the trial below).
+
+## Why the package has an epoch (permanent)
+
+Since `1:3.1.1.r20260717-1` the package has `epoch=1`. Before, it stayed installed
+only because `[omarchy-sl7]` is listed above `[omarchy]` and the Arch Linux ARM
+repositories: stock `iptsd` (3.1.1-2 now) already sorted above our `3.1.0.r20260717`
+and keeps moving. A stock build that got in by any path (a `pacman.conf` rewrite
+without our Include, an explicit `omarchy/iptsd`) would then never be replaced again.
+With the epoch our build is newer than every stock `iptsd` whatever the repository
+order. pacman compares the epoch first, so it can never be removed or lowered: a
+build without it would sort below the installed one and never be installed.
+Release asset names cannot hold a colon, so the file is published as
+`iptsd-1.3.1.1.r20260717-1-aarch64.pkg.tar.zst` (`iptsd.yml` and
+`tools/repo/repo-build.sh` rename it); pacman takes the version from the database.
 
 On an existing install `pacman -Syu` replaces `iptsd-sl7` by `iptsd` in the same
 transaction (the `replaces` prompt defaults to yes). The old `iptsd-sl7-*`
@@ -38,7 +59,7 @@ Status: NOT tested on the laptop. Written from reading the packages, not from a
 run. Do this only with a way to recover the touchpad (keyboard, or a USB mouse,
 and the revert command below typed from the keyboard).
 
-Omarchy's `iptsd` 3.1.0-6 lacks the patch behaviours of this build:
+Omarchy's `iptsd` (3.1.1-2) lacks the patch behaviours of this build:
 `ButtonHoldMs`, button motion gating (`ButtonMaxMoveMm`), lift grace
 (`LiftGraceMs`), the multitouch watchdog (patch 0004), the drag latch and its
 relatch / park / keep-while-button-held rules (`DragStartMm`, `DragReleaseStillMs`,
@@ -56,7 +77,7 @@ sudo pacman -S omarchy/iptsd
 ```
 
 The explicit `omarchy/` repository bypasses `[omarchy-sl7]`. This is a
-downgrade (`3.1.0-6` is older than `3.1.0.r20260717-18`) and pacman may print a
+downgrade (`3.1.1-2` is older than `1:3.1.1.r20260717-1`) and pacman may print a
 downgrade warning and ask to replace or remove conflicting files; read the
 prompt, it should only mention `iptsd`. `omarchy-surface-sl7` stays installed
 (its dependency is plain `iptsd`). Modified files under `/etc/iptsd.d` are
@@ -65,8 +86,7 @@ kept as `.pacsave`; review `/etc/iptsd.d/` (`91-calibration-045E-0C77.conf`,
 files that no longer apply, and `sudo systemctl restart iptsd@dev-hidrawN`
 (or `sudo /usr/lib/omarchy-surface-sl7/restart-iptsd`) after changing them.
 Add `IgnorePkg = iptsd` to `/etc/pacman.conf` for the trial, otherwise the next
-`pacman -Syu` upgrades back to this build (it is newer and in the first
-repository).
+`omarchy update` upgrades back to this build (it is newer, by its epoch).
 
 What to test: tap (off by default here, set `tap_to_click = true` first), click
 and hold (no spurious clicks while scrolling), click and drag, haptic feedback
@@ -83,24 +103,28 @@ and remove `IgnorePkg = iptsd` again. This is an upgrade back to the SL7 build,
 which is still in `[omarchy-sl7]` as `iptsd`; pacman may ask to replace
 `iptsd` from another repository, answer yes.
 
-## Fork pin
+## Sources and version
 
 | | |
 |---|---|
-| Repo | https://github.com/alex-lentz/iptsd |
-| Commit | `3663e96e758145801c3cb1ce7c72f362d0d4a5f5` |
-| Commit date | 2026-07-17 00:26 UTC (2026-07-16 20:26 -0400), "Merge pull request #2 ..." |
-| Tarball sha256 | `ce9935fb7c38365f4fa65070e819bf901e10082c5fb2ea67e49b3a60b225ed92` |
+| Upstream | https://github.com/linux-surface/iptsd, tag `v3.1.1` (`_tag`) |
+| Tarball sha256 | `914b2618bd1019fd3d64851aa24284d49c76d7cdf9f2db8a7ddb0ab79db95b41` |
+| Fork | https://github.com/alex-lentz/iptsd |
+| Fork commit (patch 0000) | `3663e96e758145801c3cb1ce7c72f362d0d4a5f5` (`_forkcommit`), 2026-07-17 00:26 UTC, "Merge pull request #2 ..." |
 
-To bump: change `_commit`, `pkgver` (`3.1.0.rYYYYMMDD`), the sha256, run
-`makepkg --printsrcinfo > .SRCINFO`.
+`pkgver` is `<upstream release>.r<fork commit date>` (`3.1.1.r20260717`), with
+`epoch=1` in front. To move to a new upstream release: change `_tag`, `pkgver`
+and the sha256, check that 0000-0010 still apply, reset `pkgrel` to 1. To move the
+fork: regenerate patch 0000 as the fork's `etc/` and `src/` diff against the
+upstream tag it is based on, and change `_forkcommit` and the date in `pkgver`.
+Never touch the epoch. Then `makepkg --printsrcinfo > .SRCINFO`.
 
 ## Build flags
 
 `build()` appends `-mbranch-protection=standard` to `CFLAGS`, `CXXFLAGS` and
 `LDFLAGS` if absent. A mix (some objects with BTI/PAC landing pads, others without,
 or an LTO link step that drops the flag) produces a binary that dies with SIGILL,
-even on `--help` (linux-surface/iptsd#1590). The fork builds with LTO, where code
+even on `--help` (linux-surface/iptsd#1590). iptsd builds with LTO (meson `b_lto`), where code
 generation happens at link time, so `LDFLAGS` must carry the flag as well.
 Dependencies are the system libraries only (`--wrap-mode=nofallback`), so no
 vendored copy is built with different flags. `check()` reports each binary's
@@ -318,9 +342,11 @@ see its README, "Touchpad defaults"). Set it to `true` there to get tapping back
   [Touchpad]
   PalmMode = freeze
   ```
+- `0000-alex-lentz-fork-sl7-touchpad.patch` (applied in `prepare()` first): the
+  fork's SL7 changes over upstream (see Why and Sources).
 - Peak suppression (`Neutral`, `NeutralValue`, `PeakSuppressionRadius`,
-  `PeakSuppressionFactor`) is already in the pinned fork (upstream iptsd PR #205,
-  v3.1.0); the 92 file only enables it, with the Surface Laptop Studio 2 preset
+  `PeakSuppressionFactor`) is upstream (iptsd PR #205, v3.1.0); the 92 file only
+  enables it, with the Surface Laptop Studio 2 preset
   values. Contact limits (`SizeMin` 0.7, `SizeMax` 3.3, `AspectMin` 1.0,
   `AspectMax` 3.7) and `ButtonDebounceMs` 30 follow ELLX's calibration.
 - `/etc/iptsd.d/92-iptsd-sl7-tuning.conf` overrides the 91 calibration;

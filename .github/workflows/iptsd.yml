@@ -42,6 +42,14 @@ jobs:
               su builder -c "PKGEXT=.pkg.tar.zst makepkg --syncdeps --noconfirm --cleanbuild"
               cp /home/builder/build/*.pkg.tar.* /out/
             '
+          # epoch=1: makepkg names the file iptsd-1:<ver>-<rel>-aarch64.pkg.tar.zst.
+          # A colon is not allowed in artifact or release asset names, so it
+          # becomes a dot; pacman takes the version from the database, not the name.
+          for f in out/*:*; do
+            [ -e "$f" ] || continue
+            mv -v "$f" "${f//:/.}"
+          done
+          ls -l out
 
       - name: Verify BTI/PAC on packaged binaries
         run: |
@@ -67,6 +75,8 @@ jobs:
           # The package is named iptsd now; the directory keeps its old name.
           tar -xOf "$pkg" .PKGINFO | grep -x 'pkgname = iptsd' >/dev/null
           tar -xOf "$pkg" .PKGINFO | grep -x 'replaces = iptsd-sl7' >/dev/null
+          # The epoch is permanent (ours must beat stock iptsd whatever the repo order).
+          tar -xOf "$pkg" .PKGINFO | grep -E '^pkgver = 1:' >/dev/null
           tar -tf "$pkg" | grep -E 'etc/iptsd.d/91-calibration|61-iptsd-sl7|iptsd@.service|50-iptsd.rules'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
