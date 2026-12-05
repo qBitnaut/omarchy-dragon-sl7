@@ -7,18 +7,16 @@ It is made only of files, pacman hooks and drop-ins. It depends on `omarchy`,
 `iptsd` and `linux-firmware-qcom` (`linux-sl7` is an optional dependency), is in the group
 `omarchy-platform-qualcomm`, and works when installed by pacman at any point
 (pacstrap or later). It does not depend on how the installer or ISO is built and
-needs no change to Omarchy. License: MIT for our files (see `LICENSE`);
-the bundled `sl7-mac` pieces are MIT too (`LICENSE.sl7-mac`).
+needs no change to Omarchy. License: MIT for our files (see `LICENSE`).
 
-It also `provides` and `conflicts` with Omarchy's `microsoft-surface-laptop-7-support`,
-`microsoft-surface-snapdragon-addresses` and `surface-snapdragon-addresses`.
-Omarchy migration 1795337583 installs these with `omarchy-pkg-add`, which only
-calls pacman when `pacman -Q` (which resolves provides) finds one missing; with
-this package installed none is, so nothing is installed. They are not wanted:
-`sl7-mac` sets the same Wi-Fi/Bluetooth addresses, and the support package's
+It also `provides` and `conflicts` with Omarchy's `microsoft-surface-laptop-7-support`.
+Omarchy migration 1795337583 installs it with `omarchy-pkg-add`, which only
+calls pacman when `pacman -Q` (which resolves provides) finds it missing; with
+this package installed it is not, so nothing is installed. It is not wanted: its
 modprobe options line would replace the v4l2loopback options owned by
-`sl7-ir-bridge`, which breaks face unlock. A direct `pacman -S` of one of them
-fails on the conflict.
+`sl7-ir-bridge`, which breaks face unlock. A direct `pacman -S` of it fails on the
+conflict. Omarchy's `microsoft-surface-snapdragon-addresses` (Wi-Fi and Bluetooth
+addresses, item 5) is a dependency since pkgrel 71.
 
 **Updating.** The Surface Laptop 7 runs Omarchy stable 4.6.0. Update with `omarchy update`
 (or Update > Omarchy in the menu), never with `sudo pacman -Syu`: since 4.6 Omarchy's pacman
@@ -38,7 +36,7 @@ target by `qcom-firmware-extract` (a dependency, used by the installer) or by
 | 2 | (retired) the x86 Surface module filter | - |
 | 3 | kernel command line, `ENABLE_UKI`, UKI device trees | `/etc/limine-entry-tool.d/omarchy-surface-sl7.conf`, `85-omarchy-surface-sl7-dtbs.hook`, `/usr/lib/omarchy-surface-sl7/update-uki-dtbs`, `/etc/boot/hooks/pre.d/25-omarchy-sl7-device-trees`, `/usr/lib/omarchy-surface-sl7/set-boot-order` |
 | 4 | touch resume | `/usr/lib/systemd/system-sleep/omarchy-surface-sl7`, `/usr/lib/omarchy-surface-sl7/restart-iptsd` |
-| 5 | factory Wi-Fi/BT MAC | `/usr/bin/sl7-mac`, `sl7-wifi-mac.service`, `sl7-bt-mac.service`, `99-sl7-bt-mac.rules` |
+| 5 | factory Wi-Fi/BT MAC | dependency `microsoft-surface-snapdragon-addresses` (Omarchy's); `sl7-doctor` checks it |
 | 6 | no Pro Audio on the speaker card | `/usr/share/wireplumber/wireplumber.conf.d/50-omarchy-surface-sl7.conf`, `.../scripts/omarchy-surface-sl7/guard-pro-audio.lua` |
 | 7 | firmware installer | `/usr/bin/omarchy-surface-sl7-firmware` |
 | 8 | power | `/usr/lib/udev/rules.d/99-omarchy-surface-sl7-power.rules`, `/usr/lib/omarchy-surface-sl7/power-event`, `/usr/bin/omarchy-surface-sl7-power`, `/usr/bin/omarchy-sl7-powermode`, `omarchy-surface-sl7-powermode.service`, `/usr/lib/systemd/user/omarchy-sl7-powermode.service`, `/etc/omarchy-surface-sl7/power.conf`, `/usr/bin/sl7-powertest`, `/usr/bin/sl7-powermeter`, `/usr/bin/omarchy-sl7-preupdate-check`, `power-profiles-daemon.service.d/50-omarchy-surface-sl7.conf` |
@@ -170,21 +168,33 @@ the two apart.
 
 ### 5. Wi-Fi/Bluetooth MAC
 
-Ships [valeronm/sl7-mac](https://github.com/valeronm/sl7-mac) (MIT) at a pinned commit,
-fetched at build time with a checksum (license permits redistribution, we keep its
-LICENSE). The WCN7850 has no burned-in address: ath12k invents a random MAC each boot and
-Bluetooth comes up as `00:00:00:00:5A:AD`, unconfigured and ignored by BlueZ. The Surface
-UEFI variable `MacAddressEmulationAddress-b7f95555-...` (read-only via efivarfs) holds
-the factory Ethernet address (base+2); Wi-Fi is base+0, Bluetooth base+1.
-`sl7-wifi-mac.service` (enabled via a `sysinit.target.wants` link) stages a runtime
-systemd `.link` before udev coldplug; `sl7-bt-mac.service` is pulled in by udev when
-`hci0` appears and sets the public address over the BlueZ management socket. Evidence for
-the -2/-1 scheme: the author's unit plus one more SL7 13.8" X Plus owner
-(bryce-hoehn/linux-surface-laptop-7#21). **Decision: enabled by default**, because without
-it Bluetooth does not work at all; both units skip themselves (`ConditionPathExists`)
-when the variable is absent. Opt out: `systemctl mask sl7-wifi-mac.service sl7-bt-mac.service`.
-Manual: `sl7-mac status`, or `ETH_MAC=` in `/etc/default/sl7-mac`.
-It replaces the planned separate `sl7-mac-fixup` package.
+The WCN7850 has no burned-in address: ath12k invents a placeholder `00:03:7f:...` MAC each
+boot and Bluetooth comes up unconfigured, ignored by BlueZ. The Surface UEFI variable
+`MacAddressEmulationAddress` holds the dock Ethernet address; Wi-Fi is that value - 2 and
+Bluetooth - 1 (the -2/-1 scheme: valeronm/sl7-mac's author, another SL7 13.8" X Plus owner in
+bryce-hoehn/linux-surface-laptop-7#21, and Omarchy on the Surface Pro 11).
+
+Since pkgrel 71 Omarchy's `microsoft-surface-snapdragon-addresses` sets them; it is a
+dependency. Until then we shipped [valeronm/sl7-mac](https://github.com/valeronm/sl7-mac)
+and `provides`d Omarchy's package, so Omarchy migration 1795337583 counted it as
+installed and will not run again: the dependency is what installs it now. Both derive
+the same addresses from the same bytes: the six bytes after efivarfs' four attribute bytes,
+read most significant first, minus 2 for Wi-Fi and minus 1 for Bluetooth, with a borrow
+across bytes. So the Bluetooth address, and with it every pairing, stays the same.
+Differences: sl7-mac read the variable under its GUID (`b7f95555-...`), Omarchy takes the
+first `MacAddressEmulationAddress-*`; sl7-mac staged a runtime `.link` under `/run` before
+udev coldplug, Omarchy's udev rule sets the address with `ip link` as the interface is
+added (and leaves an interface that is already up alone); Bluetooth goes through
+`surface-bluetooth-address@hciN.service` (`btmgmt public-addr`) instead of sl7-mac's
+Python mgmt helper.
+
+Overrides: `SURFACE_WIFI_ADDRESS=` in `/etc/surface-wifi-address.conf` and
+`SURFACE_BLUETOOTH_PUBLIC_ADDRESS=` in `/etc/surface-bluetooth-address.conf`. The upgrade
+to pkgrel 71 turns an `ETH_MAC=` in `/etc/default/sl7-mac` into those two files (ETH_MAC -
+2 and - 1), unless they exist, and then says the old file can go. `sl7-doctor` compares
+the live Wi-Fi interface and Bluetooth controller with the derived (or overridden) values.
+When NetworkManager has cloned a per-network address onto Wi-Fi, it accepts the address
+Omarchy's udev program logged for this boot (`journalctl -b -t surface-wifi-address`).
 
 ### 6. Audio safety
 
@@ -780,7 +790,7 @@ as this user or has no `.initrd`), Omarchy's generated initramfs drop-ins (item 
 is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware, iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
 must list romulus13; while `linux-sl7` is installed it must be `/boot/dtbs/qcom`'s copy, identical
 to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL), no active
-`surface_device_modules.conf`, Pro Audio guard, and the power mode (current source, caps
+`surface_device_modules.conf`, the Wi-Fi and Bluetooth addresses (item 5), Pro Audio guard, and the power mode (current source, caps
 applied, whether they match the source), PSR state (`msm.psr_enabled`, whether this boot
 used the PSR test entry, PSR debugfs nodes and dmesg lines when readable; informational only)
 and VRR state (`msm.vrr_enabled` in the running kernel and on the default entry's command line, the
@@ -1283,8 +1293,8 @@ Untested on hardware:
   that boots (ukify's automatic `.hwids` embedding is assumed, as in Omarchy's own path).
 - Hook ordering against `90-mkinitcpio-install` and the limine hook on a real upgrade.
 - The resume restart actually fixing the static touchpad (timing, 2 s delay).
-- `sl7-mac` on this machine (Bluetooth was not checked in run 5), and its interplay with
-  Omarchy's iwd/NetworkManager MAC settings.
+- Omarchy's `microsoft-surface-snapdragon-addresses` on the SL7 (tested by Omarchy on the
+  Surface Pro 11), and its interplay with NetworkManager's per-network MAC settings.
 - The WirePlumber guard script (no SL7 card here; syntax only).
 - The power rule and the Wi-Fi power save policy (latency impact unmeasured).
 - `sl7-powermeter` and `sl7-powertest --rails`: syntax-checked only, never run. Not exercised: the hwmon
