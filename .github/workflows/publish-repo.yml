@@ -121,7 +121,9 @@ jobs:
           while IFS= read -r f; do
             [ -n "$f" ] || continue
             cp -f "$f" pool/
-            echo "$(basename "$f")" >> new.txt
+            # repo-build.sh renames an epoch colon to a dot; list the final name
+            b=$(basename "$f")
+            echo "${b//:/.}" >> new.txt
           done < <(find dl -name '*.pkg.tar.zst' ! -name '*-debug-*')
           ls -l pool
           pkgs=$(find pool -name '*.pkg.tar.zst' | wc -l)

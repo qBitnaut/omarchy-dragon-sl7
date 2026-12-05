@@ -69,12 +69,25 @@ jobs:
           mkdir -m 700 "$GNUPGHOME"
           gpg --batch --import pkgs/omarchy-sl7-keyring/omarchy-sl7.gpg
           declare -A best bestv
+          # vge A B: version A >= B. The epoch (iptsd has epoch 1) is compared
+          # first, then the rest with sort -V; no epoch is epoch 0.
+          vge() {
+            local a=$1 b=$2 ea=0 eb=0
+            if [[ $a == *:* ]]; then ea=${a%%:*}; a=${a#*:}; fi
+            if [[ $b == *:* ]]; then eb=${b%%:*}; b=${b#*:}; fi
+            if ((ea != eb)); then ((ea > eb)); return; fi
+            [ "$(printf '%s\n%s\n' "$b" "$a" | sort -V | tail -n 1)" = "$a" ]
+          }
           for f in rel/*.pkg.tar.zst; do
             b="$(basename "$f")"
             [[ $b =~ ^(.+)-([^-]+-[^-]+)-[^-]+\.pkg\.tar\.zst$ ]] || { echo "cannot parse $b" >&2; exit 1; }
-            n="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[2]}"
+            n="${BASH_REMATCH[1]}"
             case "$n" in omarchy-surface-sl7 | omarchy-sl7-keyring | *-debug) continue ;; esac
-            if [ -z "${best[$n]:-}" ] || [ "$(printf '%s\n%s\n' "${bestv[$n]}" "$v" | sort -V | tail -n 1)" = "$v" ]; then
+            # The version (epoch included) comes from .PKGINFO: in the asset name
+            # an epoch's colon is a dot (release asset names cannot hold a colon).
+            v="$(tar --zstd -xOf "$f" .PKGINFO | awk -F' = ' '$1 == "pkgver" { print $2; exit }')"
+            [ -n "$v" ] || { echo "no pkgver in $b" >&2; exit 1; }
+            if [ -z "${best[$n]:-}" ] || vge "$v" "${bestv[$n]}"; then
               best[$n]="$f"; bestv[$n]="$v"
             fi
           done
@@ -92,7 +105,7 @@ jobs:
             local got
             got="${bestv[$1]:-}"
             [ -n "$got" ] || { echo "release has no $1" >&2; exit 1; }
-            [ "$(printf '%s\n%s\n' "$2" "$got" | sort -V | tail -n 1)" = "$got" ] || { echo "$1 $got is older than $2" >&2; exit 1; }
+            vge "$got" "$2" || { echo "$1 $got is older than $2" >&2; exit 1; }
           }
           at_least linux-sl7 "$SL7_MIN_LINUX_SL7"
           if [ -n "${bestv[iptsd]:-}" ]; then
