@@ -147,6 +147,40 @@ else
 fi
 # END initrd
 
+# Omarchy's generated initramfs drop-ins. zz-omarchy-surface-sl7.conf and the
+# sl7-firmware hook no longer list what Omarchy 4.6 writes on romulus13
+# (migration 1795274792): the display chain and gen70500 microcode in
+# qualcomm-hamoa-display.conf, the SAM keyboard in surface-laptop-7-initramfs.conf.
+# A missing file is a WARN (ours adds its modules as a fallback); a file that is
+# there but lacks one of them is a FAIL (the fallback is off while it exists).
+# BEGIN stock-initramfs
+stock_fix="rerun Omarchy's migration: rm -f ~/.local/state/omarchy/migrations/1795274792.sh && sudo rm -f /var/lib/omarchy/migrations/1795274792-done && omarchy-migrate"
+stock_initramfs() { # <file> <what> <names...>
+  local file=$mkinitcpio_dir/$1 what=$2 body name
+  local -a missing=()
+  shift 2
+  if [[ ! -f $file ]]; then
+    warn "$file missing; zz-omarchy-surface-sl7.conf adds the $what itself (fallback). To restore Omarchy's, $stock_fix"
+    return 0
+  fi
+  # Comments dropped; "a-b" and "a_b" are one module to mkinitcpio.
+  body=$(sed 's/#.*//' "$file" 2>/dev/null | tr '-' '_')
+  for name; do
+    grep -qwF -- "${name//-/_}" <<<"$body" || missing+=("$name")
+  done
+  if ((${#missing[@]})); then
+    fail "$file lacks ${missing[*]} (the $what; no fallback while the file exists). To restore it, $stock_fix"
+  else
+    pass "$what in Omarchy's ${file##*/}"
+  fi
+}
+stock_initramfs qualcomm-hamoa-display.conf "display modules and gen70500 microcode" \
+  msm dispcc-x1e80100 gpucc-x1e80100 phy-qcom-edp panel-edp ps883x pmic_glink \
+  pmic_glink_altmode qrtr leds_qcom_lpg qcom/gen70500_sqe.fw qcom/gen70500_gmu.bin
+stock_initramfs surface-laptop-7-initramfs.conf "SAM keyboard modules" \
+  surface_aggregator surface_aggregator_registry surface_hid_core surface_hid
+# END stock-initramfs
+
 fw_ok() { # path under qcom/
   local sfx d
   for d in "$fw_root/updates" "$fw_root"; do
