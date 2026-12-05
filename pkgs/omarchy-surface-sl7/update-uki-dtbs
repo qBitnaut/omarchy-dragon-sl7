@@ -1,37 +1,55 @@
 #!/bin/bash
 # Install linux-sl7's romulus13/romulus15 device trees where Omarchy looks
-# for them, and make the UKI list them.
+# for them, and have Omarchy's own writer list them in the UKI.
 #
 # linux-sl7 keeps its DTBs in /usr/lib/modules/<kver>/dtbs/qcom (it writes
-# nothing to /boot). Omarchy's qualcomm/dtb-uki.sh globs /boot/dtbs/qcom, where
-# linux-aarch64's romulus DTBs lack the touchpad/touchscreen nodes. So:
+# nothing to /boot). Omarchy's omarchy-update-qualcomm-device-trees owns the
+# "# BEGIN OMARCHY QUALCOMM DEVICE TREES" block in /etc/kernel/uki.conf. It
+# reads /boot/dtbs/qcom, unless a /boot/dtbs/linux-omarchy*/qcom directory
+# exists, which it then prefers; linux-aarch64's romulus DTBs in /boot/dtbs/qcom
+# lack the touchpad/touchscreen nodes. So, while linux-sl7 is installed:
 #   1. copy the newest linux-sl7 romulus13/15 DTBs over those two files in
 #      /boot/dtbs/qcom (the ALARM original is kept once as <name>.dtb.alarm-orig,
 #      which the *.dtb glob ignores);
-#   2. write the DeviceTreeAuto block in /etc/kernel/uki.conf from
-#      /boot/dtbs/qcom, with the same markers as dtb-uki.sh. dtb-uki.sh lists
-#      every x1* tree there (a superset); both writers see the same romulus
-#      DTBs, so whichever runs last is correct. -el2 trees are never listed.
+#   2. run Omarchy's writer with OMARCHY_QUALCOMM_DTB_DIR=/boot/dtbs/qcom, so
+#      the block always names these trees, whatever other kernel directory
+#      appears. The block's content is Omarchy's; we only choose the directory.
+#      Only if Omarchy's writer is missing do we write the block ourselves.
+# Without linux-sl7 (the trees for Omarchy's own kernel conflict with it) nothing is
+# done, and Omarchy's writer picks its directory itself.
+#
 # Run by 85-omarchy-surface-sl7-dtbs.hook after linux-sl7 or linux-aarch64
-# installs/upgrades. Usage: update-uki-dtbs [--print]
+# installs/upgrades, and with --boot-hook from /etc/boot/hooks/pre.d before
+# every boot image build, after Omarchy's own 20-omarchy-qualcomm-device-trees
+# (which would otherwise have the last word).
+# Usage: update-uki-dtbs [--print | --boot-hook]
 set -euo pipefail
 
 modules_root=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
 uki_config=${OMARCHY_QUALCOMM_UKI_CONFIG:-/etc/kernel/uki.conf}
-boot_dtb_dir=${OMARCHY_QUALCOMM_DTB_DIR:-/boot/dtbs/qcom}
+boot_dtb_dir=${OMARCHY_SL7_BOOT_DTB_DIR:-/boot/dtbs/qcom}
+stock_writer=${OMARCHY_SL7_QUALCOMM_DTB_WRITER:-/usr/bin/omarchy-update-qualcomm-device-trees}
 boards=(x1e80100-microsoft-romulus13 x1e80100-microsoft-romulus15)
 managed_begin="# BEGIN OMARCHY QUALCOMM DEVICE TREES"
 managed_end="# END OMARCHY QUALCOMM DEVICE TREES"
 
-print_only=0
+mode=update
 case ${1:-} in
-  --print) print_only=1 ;;
+  --print) mode=print ;;
+  --boot-hook) mode=hook ;;
   "") ;;
   *)
-    echo "usage: ${0##*/} [--print]" >&2
+    echo "usage: ${0##*/} [--print | --boot-hook]" >&2
     exit 2
     ;;
 esac
+
+# As a boot pre-hook, act only for the callers Omarchy's writer acts for: boot
+# image builds. limine-install and limine-snapper-sync build no image.
+if [[ $mode == hook && -n ${HOOK_CALLER:-} && $HOOK_CALLER != "limine-mkinitcpio-install" &&
+  $HOOK_CALLER != "omarchy-boot-rebuild" ]]; then
+  exit 0
+fi
 
 # Newest installed kernel that belongs to linux-sl7.
 kvers=()
@@ -43,13 +61,27 @@ for dir in "$modules_root"/*/; do
   fi
 done
 if ((${#kvers[@]} == 0)); then
-  echo "omarchy-surface-sl7: no linux-sl7 device trees under $modules_root; UKI config unchanged" >&2
+  [[ $mode == hook ]] || echo "omarchy-surface-sl7: no linux-sl7 device trees under $modules_root; UKI config unchanged" >&2
   exit 0
 fi
 kver=$(printf '%s\n' "${kvers[@]}" | sort -V | tail -n 1)
 
-if ((!print_only)); then
+if [[ $mode == print ]]; then
+  for board in "${boards[@]}"; do
+    src=$modules_root/$kver/dtbs/qcom/$board.dtb
+    [[ -f $src ]] && echo "copy $src -> $boot_dtb_dir/$board.dtb"
+  done
+  if [[ -x $stock_writer ]]; then
+    echo "run OMARCHY_QUALCOMM_DTB_DIR=$boot_dtb_dir $stock_writer --install"
+  else
+    echo "write the device tree block in $uki_config ($stock_writer not found)"
+  fi
+  exit 0
+fi
+
+copy_dtbs() {
   mkdir -p "$boot_dtb_dir"
+  local board src dst
   for board in "${boards[@]}"; do
     src=$modules_root/$kver/dtbs/qcom/$board.dtb
     dst=$boot_dtb_dir/$board.dtb
@@ -59,51 +91,67 @@ if ((!print_only)); then
     fi
     cmp -s "$src" "$dst" 2>/dev/null || install -m644 "$src" "$dst"
   done
-fi
+}
 
-dtbs=()
-for board in "${boards[@]}"; do
-  if ((print_only)); then dtb=$modules_root/$kver/dtbs/qcom/$board.dtb; else dtb=$boot_dtb_dir/$board.dtb; fi
-  [[ -f $dtb ]] && dtbs+=("$dtb")
-done
+# Fallback for an Omarchy without omarchy-update-qualcomm-device-trees: the
+# block as this script wrote it before Omarchy 4.6 (same markers).
+write_block() {
+  local dtbs=() board dtb rest="" last_section header block uki_tmp
+  for board in "${boards[@]}"; do
+    dtb=$boot_dtb_dir/$board.dtb
+    [[ -f $dtb ]] && dtbs+=("$dtb")
+  done
+  if [[ -f $uki_config ]]; then
+    rest=$(awk -v begin="$managed_begin" -v end="$managed_end" '
+      $0 == begin { managed = 1; next }
+      managed && $0 == end { managed = 0; next }
+      !managed { print }
+    ' "$uki_config")
+  fi
+  # A second [UKI] header may be rejected by ukify's config parser; only emit
+  # one when the file does not already end inside a [UKI] section.
+  last_section=$(grep -E '^\[.*\]$' <<<"$rest" | tail -n 1 || true)
+  header="[UKI]"
+  [[ $last_section == "[UKI]" ]] && header=""
+  block=$(
+    echo "$managed_begin"
+    echo "# Generated by omarchy-surface-sl7 (romulus DTBs from linux-sl7 $kver)."
+    echo "# systemd-stub selects a device tree from SMBIOS data."
+    [[ -n $header ]] && echo "$header"
+    echo "DeviceTreeAuto=${dtbs[*]}"
+    echo "$managed_end"
+  )
+  mkdir -p "$(dirname "$uki_config")"
+  uki_tmp=$(mktemp "${uki_config}.XXXXXX")
+  # shellcheck disable=SC2064 # expand now: uki_tmp is local
+  trap "rm -f '$uki_tmp'" EXIT
+  [[ -n $rest ]] && echo "$rest" >"$uki_tmp"
+  echo "$block" >>"$uki_tmp"
+  chmod 0644 "$uki_tmp"
+  mv -f "$uki_tmp" "$uki_config"
+  trap - EXIT
+  echo "omarchy-surface-sl7: ${#dtbs[@]} device trees from linux-sl7 $kver listed in $uki_config"
+}
 
-# Existing config minus our previous block.
-rest=""
-if [[ -f $uki_config ]]; then
-  rest=$(awk -v begin="$managed_begin" -v end="$managed_end" '
-    $0 == begin { managed = 1; next }
-    managed && $0 == end { managed = 0; next }
-    !managed { print }
-  ' "$uki_config")
-fi
+run() {
+  copy_dtbs
+  if ! cmp -s "$modules_root/$kver/dtbs/qcom/${boards[0]}.dtb" "$boot_dtb_dir/${boards[0]}.dtb"; then
+    echo "omarchy-surface-sl7: $boot_dtb_dir/${boards[0]}.dtb is not linux-sl7 $kver's; UKI device tree list left as it is" >&2
+    return 1
+  fi
+  if [[ -x $stock_writer ]]; then
+    # --install: write the block even if it is missing; the SL7 resets at boot
+    # without a device tree in the UKI. The writer always exits 0.
+    OMARCHY_QUALCOMM_DTB_DIR=$boot_dtb_dir OMARCHY_QUALCOMM_UKI_CONFIG=$uki_config \
+      "$stock_writer" --install
+  else
+    write_block
+  fi
+}
 
-# A second [UKI] header may be rejected by ukify's config parser; only emit
-# one when the file does not already end inside a [UKI] section.
-last_section=$(grep -E '^\[.*\]$' <<<"$rest" | tail -n 1 || true)
-header="[UKI]"
-[[ $last_section == "[UKI]" ]] && header=""
-
-block=$(
-  echo "$managed_begin"
-  echo "# Generated by omarchy-surface-sl7 (romulus DTBs from linux-sl7 $kver)."
-  echo "# systemd-stub selects a device tree from SMBIOS data."
-  [[ -n $header ]] && echo "$header"
-  echo "DeviceTreeAuto=${dtbs[*]}"
-  echo "$managed_end"
-)
-
-if ((print_only)); then
-  echo "$block"
+if [[ $mode == hook ]]; then
+  # A pre-hook that fails with 100 or more stops the image build; never do.
+  (run) || echo "omarchy-surface-sl7: could not pin the UKI device trees to linux-sl7's" >&2
   exit 0
 fi
-
-mkdir -p "$(dirname "$uki_config")"
-uki_tmp=$(mktemp "${uki_config}.XXXXXX")
-trap 'rm -f "$uki_tmp"' EXIT
-
-[[ -n $rest ]] && echo "$rest" >"$uki_tmp"
-echo "$block" >>"$uki_tmp"
-chmod 0644 "$uki_tmp"
-mv -f "$uki_tmp" "$uki_config"
-trap - EXIT
-echo "omarchy-surface-sl7: ${#dtbs[@]} device trees from linux-sl7 $kver listed in $uki_config"
+run

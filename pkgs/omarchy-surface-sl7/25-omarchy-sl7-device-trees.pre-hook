@@ -1,0 +1,7 @@
+#!/bin/sh
+# Boot pre-hook, run before every boot image build after Omarchy's own
+# 20-omarchy-qualcomm-device-trees: while linux-sl7 is installed, re-run
+# Omarchy's writer on /boot/dtbs/qcom (linux-sl7's romulus trees), so a
+# /boot/dtbs/linux-omarchy*/qcom directory cannot take the UKI's device trees.
+# Always exits 0. See /usr/lib/omarchy-surface-sl7/update-uki-dtbs.
+exec /usr/lib/omarchy-surface-sl7/update-uki-dtbs --boot-hook

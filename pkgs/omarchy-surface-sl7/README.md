@@ -36,7 +36,7 @@ target by `qcom-firmware-extract` (a dependency, used by the installer) or by
 |---|---|---|
 | 1 | initramfs modules and firmware hook | `/etc/mkinitcpio.conf.d/zz-omarchy-surface-sl7.conf`, `/usr/lib/initcpio/install/sl7-firmware` |
 | 2 | filter x86-only modules out of the initramfs list | `zz-omarchy-surface-sl7.conf` (item 1) |
-| 3 | kernel command line, `ENABLE_UKI`, UKI device trees | `/etc/limine-entry-tool.d/omarchy-surface-sl7.conf`, `85-omarchy-surface-sl7-dtbs.hook`, `/usr/lib/omarchy-surface-sl7/update-uki-dtbs`, `/usr/lib/omarchy-surface-sl7/set-boot-order` |
+| 3 | kernel command line, `ENABLE_UKI`, UKI device trees | `/etc/limine-entry-tool.d/omarchy-surface-sl7.conf`, `85-omarchy-surface-sl7-dtbs.hook`, `/usr/lib/omarchy-surface-sl7/update-uki-dtbs`, `/etc/boot/hooks/pre.d/25-omarchy-sl7-device-trees`, `/usr/lib/omarchy-surface-sl7/set-boot-order` |
 | 4 | touch resume | `/usr/lib/systemd/system-sleep/omarchy-surface-sl7`, `/usr/lib/omarchy-surface-sl7/restart-iptsd` |
 | 5 | factory Wi-Fi/BT MAC | `/usr/bin/sl7-mac`, `sl7-wifi-mac.service`, `sl7-bt-mac.service`, `99-sl7-bt-mac.rules` |
 | 6 | no Pro Audio on the speaker card | `/usr/share/wireplumber/wireplumber.conf.d/50-omarchy-surface-sl7.conf`, `.../scripts/omarchy-surface-sl7/guard-pro-audio.lua` |
@@ -91,16 +91,31 @@ appears. `sl7-doctor` fails if that file is active.
 - `/etc/default/limine` is read after the drop-ins, so a drop-in cannot change
   `BOOT_ORDER`; `set-boot-order` (run from the scriptlet, idempotent) prepends
   `linux-sl7` to it and keeps `linux-aarch64` as a later rescue entry.
-- **Device trees.** `linux-sl7` keeps its DTBs in `/usr/lib/modules/<kver>/dtbs/qcom`;
-  Omarchy's `qualcomm/dtb-uki.sh` reads `/boot/dtbs/qcom`, where `linux-aarch64`'s
-  romulus DTBs lack the touchpad/touchscreen nodes. `update-uki-dtbs` copies the newest
-  linux-sl7 romulus13/15 DTBs over those two files (the original is kept once as
-  `.dtb.alarm-orig`, which the `*.dtb` glob ignores) and writes the DeviceTreeAuto block
-  from `/boot/dtbs/qcom` with dtb-uki.sh's exact markers (`# BEGIN/END OMARCHY QUALCOMM
-  DEVICE TREES`, verified against omarchy@dragon 4a7fc751). dtb-uki.sh lists every x1*
-  tree there, a superset that contains the same romulus files, so whichever runs last is
-  correct. `85-omarchy-surface-sl7-dtbs.hook` fires on `linux-sl7` or `linux-aarch64`
-  install/upgrade, before `90-mkinitcpio-install`. `update-uki-dtbs --print` is a dry run.
+- **Device trees.** `linux-sl7` keeps its DTBs in `/usr/lib/modules/<kver>/dtbs/qcom`.
+  Omarchy 4.6's `omarchy-update-qualcomm-device-trees` owns the `# BEGIN/END OMARCHY
+  QUALCOMM DEVICE TREES` block in `/etc/kernel/uki.conf` (`DeviceTree=` for this machine's
+  own tree, matched by the running compatible, plus `DeviceTreeAuto=` and the `Stub=`).
+  It runs from `/etc/boot/hooks/pre.d/20-omarchy-qualcomm-device-trees` before every boot
+  image build, and reads `/boot/dtbs/qcom` unless a `/boot/dtbs/linux-omarchy*/qcom`
+  directory exists, which it then prefers; `OMARCHY_QUALCOMM_DTB_DIR` overrides both.
+  `linux-aarch64`'s romulus DTBs in `/boot/dtbs/qcom` lack the touchpad/touchscreen
+  nodes. While `linux-sl7` is installed, `update-uki-dtbs`:
+  1. copies the newest linux-sl7 romulus13/15 DTBs over those two files (the original is
+     kept once as `.dtb.alarm-orig`, which the `*.dtb` glob ignores);
+  2. runs Omarchy's writer with `OMARCHY_QUALCOMM_DTB_DIR=/boot/dtbs/qcom --install`. The
+     block is Omarchy's, byte for byte; we only choose the directory. We no longer write
+     the block ourselves (two writers of one block, the last one winning), except as a
+     fallback on an Omarchy without the writer.
+
+  It runs from `85-omarchy-surface-sl7-dtbs.hook` (on `linux-sl7` or `linux-aarch64`
+  install/upgrade, before `90-mkinitcpio-install`) and, with `--boot-hook`, from
+  `/etc/boot/hooks/pre.d/25-omarchy-sl7-device-trees`, which sorts after Omarchy's `20-`
+  hook. So a `/boot/dtbs/linux-omarchy*/qcom` that appears next to `linux-sl7` cannot put
+  Omarchy's romulus trees (another QSPI binding: no touchpad on `linux-sl7`) in the UKI.
+  The pre-hook acts only for the callers Omarchy's writer acts for
+  (`limine-mkinitcpio-install`, `omarchy-boot-rebuild`) and always exits 0. Without
+  `linux-sl7` (after the cut-over to Omarchy's kernel) both do nothing and Omarchy's
+  writer picks its directory itself. `update-uki-dtbs --print` is a dry run.
 
 ### 4. Touch
 
@@ -728,7 +743,9 @@ Read-only check (`/usr/bin/sl7-doctor`): the boot loader (FAIL unless it is Limi
 drop `BOOT_ORDER`, the command line and VRR drop-in, the UKI device trees and the test entries,
 so do not use Setup > Security > Secure Boot or `omarchy-boot-switch` on the SL7),
 running kernel and DT, 3 cpufreq policies, SAM
-modules in the initramfs, firmware, iptsd units, `BOOT_ORDER`, uki.conf, no active
+modules in the initramfs, firmware, iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
+must list romulus13; while `linux-sl7` is installed it must be `/boot/dtbs/qcom`'s copy, identical
+to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL), no active
 `surface_device_modules.conf`, Pro Audio guard, and the power mode (current source, caps
 applied, whether they match the source), PSR state (`msm.psr_enabled`, whether this boot
 used the PSR test entry, PSR debugfs nodes and dmesg lines when readable; informational only)
@@ -1211,7 +1228,8 @@ Verified here (x86 host, no SL7):
 - `omarchy-surface-sl7-firmware`: `--from` and `--from-msi` (stubbed `msiextract` over the
   real extracted MSI tree), checksum pass/fail, all-or-nothing install, against the real
   hashes.
-- `update-uki-dtbs` (block replacement, idempotent, header handling), the neutraliser,
+- `update-uki-dtbs` (`tests/update-uki-dtbs.sh`: copy, Omarchy's writer pinned to
+  `/boot/dtbs/qcom`, the boot pre-hook's caller filter and exit 0, the fallback block), the neutraliser,
   `restart-iptsd` hidraw matching, the `sl7-firmware` hook's file selection, and the
   `zz` drop-in's module filtering, all against fake trees.
 - `shellcheck` on all scripts; `luac -p` on the WirePlumber script; PKGBUILD packaging.
