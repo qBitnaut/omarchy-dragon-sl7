@@ -511,6 +511,104 @@ stock_case "stock-initramfs: neither file: WARN WARN" "$k/none" "WARN|WARN|"
 stock_case "stock-initramfs: hand-edited display file: FAIL naming msm and panel-edp" "$k/edited" \
   "FAIL */qualcomm-hamoa-display.conf lacks msm panel-edp (*|PASS|"
 
+# ---- addresses block: Wi-Fi/Bluetooth from microsoft-surface-snapdragon-addresses ----
+sed -n '/^# BEGIN addresses$/,/^# END addresses$/p' "$doctor" >"$tmp/addr.sh"
+if [[ ! -s $tmp/addr.sh ]]; then
+  echo "FAIL: addresses block not found in sl7-doctor" >&2
+  exit 1
+fi
+a=$tmp/a
+mkdir -p "$a/efi" "$a/noefi" "$a/etc" "$a/etc-override" "$a/net/wlan0/wireless" "$a/net/wlan0/device" "$a/drivers/ath12k_wifi7_pci" "$a/bin"
+touch "$a/rules"
+ln -s "$a/drivers/ath12k_wifi7_pci" "$a/net/wlan0/device/driver"
+# efivarfs: four attribute bytes, then the address 60:45:BD:12:34:58 (base+2).
+printf '\x07\x00\x00\x00\x60\x45\xbd\x12\x34\x58' >"$a/efi/MacAddressEmulationAddress-b7f95555-4ea5-4786-b088-78ba350a1b56"
+printf 'SURFACE_WIFI_ADDRESS="02:11:22:33:44:55"\n' >"$a/etc-override/surface-wifi-address.conf"
+cat >"$a/bin/bluetoothctl" <<'SHIM'
+#!/bin/bash
+[[ -s $(dirname "$0")/bt ]] && printf 'Controller %s (public)\n\tName: x\n' "$(cat "$(dirname "$0")/bt")"
+exit 0
+SHIM
+cat >"$a/bin/journalctl" <<'SHIM'
+#!/bin/bash
+cat "$(dirname "$0")/journal" 2>/dev/null
+exit 0
+SHIM
+chmod +x "$a/bin/bluetoothctl" "$a/bin/journalctl"
+# addr_case <name> <efivars> <etc> <wlan0 address> <bt address> <journal> <want glob>
+addr_case() {
+  local name=$1 want=$7 got
+  printf '%s\n' "$4" >"$a/net/wlan0/address"
+  printf '%s' "$5" >"$a/bin/bt"
+  printf '%s' "$6" >"$a/bin/journal"
+  got=$(
+    pass() { echo "PASS $1"; }
+    fail() { echo "FAIL $1"; }
+    warn() { echo "WARN $1"; }
+    export OMARCHY_SL7_EFIVARS=$2 OMARCHY_SL7_ETC=$3 OMARCHY_SL7_NET_DIR=$a/net
+    export OMARCHY_SL7_BLUETOOTHCTL=$a/bin/bluetoothctl OMARCHY_SL7_JOURNALCTL=$a/bin/journalctl
+    export OMARCHY_SL7_ADDR_RULES=$a/rules
+    # shellcheck disable=SC1091
+    source "$tmp/addr.sh"
+  )
+  got=$(tr '\n' '|' <<<"$got")
+  # shellcheck disable=SC2053 # $want is a glob on purpose
+  if [[ $got == $want ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+addr_case "addresses: Wi-Fi base-2 and Bluetooth base-1 in use: PASS PASS" "$a/efi" "$a/etc" \
+  60:45:bd:12:34:56 60:45:bd:12:34:57 "" \
+  "PASS Wi-Fi wlan0 uses its factory address 60:45:BD:12:34:56|PASS Bluetooth controller uses its factory address 60:45:BD:12:34:57|"
+addr_case "addresses: NetworkManager cloned address, journal shows the factory one: PASS" "$a/efi" "$a/etc" \
+  7a:11:22:33:44:55 60:45:BD:12:34:57 "Set wlan0 address to 60:45:BD:12:34:56 from the firmware address variable minus two
+" "PASS Wi-Fi wlan0 was given 60:45:BD:12:34:56 this boot*|PASS Bluetooth*|"
+addr_case "addresses: ath12k placeholder and wrong Bluetooth address: FAIL FAIL" "$a/efi" "$a/etc" \
+  00:03:7f:01:02:03 60:45:BD:12:34:58 "" \
+  "FAIL Wi-Fi wlan0 is 00:03:7F:01:02:03, not 60:45:BD:12:34:56*|FAIL Bluetooth controller is 60:45:BD:12:34:58, not 60:45:BD:12:34:57*|"
+addr_case "addresses: no Bluetooth controller: FAIL" "$a/efi" "$a/etc" \
+  60:45:bd:12:34:56 "" "" "PASS*|FAIL no Bluetooth controller*|"
+addr_case "addresses: Wi-Fi override in /etc wins" "$a/efi" "$a/etc-override" \
+  02:11:22:33:44:55 60:45:BD:12:34:57 "" "PASS Wi-Fi wlan0 uses its factory address 02:11:22:33:44:55|PASS*|"
+addr_case "addresses: no UEFI variable: WARN, nothing compared" "$a/noefi" "$a/etc" \
+  60:45:bd:12:34:56 60:45:BD:12:34:57 "" "WARN UEFI variable MacAddressEmulationAddress not found*|"
+rm "$a/rules"
+addr_case "addresses: package missing: FAIL" "$a/efi" "$a/etc" \
+  60:45:bd:12:34:56 60:45:BD:12:34:57 "" "FAIL microsoft-surface-snapdragon-addresses not installed*|"
+
+# ---- scriptlet: /etc/default/sl7-mac ETH_MAC override carried over ----
+inst=$here/../omarchy-surface-sl7.install
+m=$tmp/m
+# mac_case <name> <sl7-mac file body or ""> <want wifi conf> <want bt conf>
+mac_case() {
+  local name=$1 got
+  rm -rf "$m"
+  mkdir -p "$m/default" "$m/systemd/system/sysinit.target.wants"
+  ln -s /dev/null "$m/systemd/system/sysinit.target.wants/sl7-wifi-mac.service"
+  [[ -z $2 ]] || printf '%s\n' "$2" >"$m/default/sl7-mac"
+  (
+    export OMARCHY_SL7_ETC=$m
+    # shellcheck disable=SC1090
+    source "$inst"
+    _sl7_mac_migrate >/dev/null 2>&1
+  )
+  got="$(sed -n 's/^SURFACE_WIFI_ADDRESS=//p' "$m/surface-wifi-address.conf" 2>/dev/null)/$(sed -n 's/^SURFACE_BLUETOOTH_PUBLIC_ADDRESS=//p' "$m/surface-bluetooth-address.conf" 2>/dev/null)"
+  [[ ! -e $m/systemd/system/sysinit.target.wants/sl7-wifi-mac.service && ! -L $m/systemd/system/sysinit.target.wants/sl7-wifi-mac.service ]] || got+=" (enable link left)"
+  if [[ $got == "$3/$4" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$3/$4'" >&2
+    failures=$((failures + 1))
+  fi
+}
+mac_case "scriptlet: no sl7-mac override: nothing written" "" "" ""
+mac_case "scriptlet: ETH_MAC override: Wi-Fi -2, Bluetooth -1" 'ETH_MAC="60:45:bd:12:35:00"' \
+  60:45:BD:12:34:FE 60:45:BD:12:34:FF
+mac_case "scriptlet: malformed ETH_MAC: nothing written" 'ETH_MAC=60:45:bd' "" ""
+
 if ((failures)); then
   echo "$failures case(s) failed" >&2
   exit 1

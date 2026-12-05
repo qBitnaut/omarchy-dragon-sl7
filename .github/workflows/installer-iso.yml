@@ -85,7 +85,9 @@ jobs:
             case "$n" in omarchy-surface-sl7 | omarchy-sl7-keyring | *-debug) continue ;; esac
             # The version (epoch included) comes from .PKGINFO: in the asset name
             # an epoch's colon is a dot (release asset names cannot hold a colon).
-            v="$(tar --zstd -xOf "$f" .PKGINFO | awk -F' = ' '$1 == "pkgver" { print $2; exit }')"
+            # awk reads to the end: exiting at the match could SIGPIPE tar, and
+            # pipefail would fail the step.
+            v="$(tar --zstd -xOf "$f" .PKGINFO | awk -F' = ' '$1 == "pkgver" && v == "" { v = $2 } END { print v }')"
             [ -n "$v" ] || { echo "no pkgver in $b" >&2; exit 1; }
             if [ -z "${best[$n]:-}" ] || vge "$v" "${bestv[$n]}"; then
               best[$n]="$f"; bestv[$n]="$v"

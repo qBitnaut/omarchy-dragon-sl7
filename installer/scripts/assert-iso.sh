@@ -82,8 +82,11 @@ mirror="var/cache/omarchy/mirror/offline"
 unsquashfs -no-progress -d "$work/mirror" "$work/airootfs.sfs" "$mirror" >"$work/unsquashfs.log" 2>&1 ||
 	{ tail -n 20 "$work/unsquashfs.log" >&2; die "could not extract the offline mirror"; }
 mdir="$work/mirror/$mirror"
+# microsoft-surface-snapdragon-addresses (Wi-Fi/Bluetooth addresses, scripts
+# only) is not in [omarchy-sl7]: it is a dependency of omarchy-surface-sl7 that
+# the ISO build's pacman -Syw takes from Omarchy's own [omarchy] repository.
 for p in linux-sl7 linux-sl7-headers omarchy-surface-sl7 omarchy-sl7-keyring iptsd omarchy-sl7-battery linux-firmware-qcom \
-	qcom-firmware-extract linux-aarch64-pkgbase-shim; do
+	qcom-firmware-extract linux-aarch64-pkgbase-shim microsoft-surface-snapdragon-addresses; do
 	found="$(find "$mdir" -maxdepth 1 -name "$p-[0-9]*.pkg.tar.*" ! -name '*.sig')"
 	# Transition: until iptsd is released, the retired name iptsd-sl7 stands in.
 	if [ -z "$found" ] && [ "$p" = iptsd ]; then
