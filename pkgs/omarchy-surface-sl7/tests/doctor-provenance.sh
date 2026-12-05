@@ -443,6 +443,74 @@ if ((EUID != 0)); then
   chmod 644 "$b/good/EFI/Linux/0123_linux-sl7.efi"
 fi
 
+# ---- stock-initramfs block: Omarchy's generated drop-ins we rely on ----
+sed -n '/^# BEGIN stock-initramfs$/,/^# END stock-initramfs$/p' "$doctor" >"$tmp/stock.sh"
+if [[ ! -s $tmp/stock.sh ]]; then
+  echo "FAIL: stock-initramfs block not found in sl7-doctor" >&2
+  exit 1
+fi
+# The two files exactly as Omarchy 4.6 writes them on romulus13
+# (install/hardware/qualcomm/hamoa-display.sh, microsoft/surface-laptop-7.sh).
+k=$tmp/k
+mkdir -p "$k/stock" "$k/missing" "$k/edited" "$k/none"
+cat >"$k/stock/qualcomm-hamoa-display.conf" <<'CONF'
+MODULES+=(msm? dispcc_x1e80100? gpucc_x1e80100? gpucc_x1p42100? phy_qcom_edp?
+  panel_edp? panel_samsung_atna33xc20? pwm_bl? leds_qcom_lpg? qcom_pbs?
+  phy_qcom_qmp_combo? qrtr? qcom_pd_mapper? pmic_glink? pmic_glink_altmode?
+  ps883x? gpio_sbu_mux? phy_nxp_ptn3222? display_connector? simple_bridge?)
+
+# The Adreno X1-85's and X1-45's microcode, requested once when the display
+# driver loads early. The board-signed zap shader is included by
+# qcom-firmware-extract. Search like the kernel does: each suffix in every
+# directory, then the next.
+for firmware in qcom/gen70500_sqe.fw qcom/gen70500_gmu.bin qcom/gen71500_sqe.fw qcom/gen71500_gmu.bin; do
+  for suffix in '' .zst .xz; do
+    for directory in "${OMARCHY_QUALCOMM_FIRMWARE_ROOT:-/usr/lib/firmware}/updates" \
+      "${OMARCHY_QUALCOMM_FIRMWARE_ROOT:-/usr/lib/firmware}"; do
+      if [[ -f $directory/$firmware$suffix ]]; then
+        FILES+=("$directory/$firmware$suffix")
+        break 2
+      fi
+    done
+  done
+done
+unset firmware directory suffix
+CONF
+cat >"$k/stock/surface-laptop-7-initramfs.conf" <<'CONF'
+MODULES+=(surface_aggregator? surface_aggregator_registry? surface_hid_core?
+  surface_hid?)
+CONF
+cp "$k/stock/surface-laptop-7-initramfs.conf" "$k/missing/"
+# A hand edit that dropped the panel and left msm only in a comment.
+sed -e 's/panel_edp? //' -e 's/^MODULES+=(msm? /# msm\nMODULES+=(/' \
+  "$k/stock/qualcomm-hamoa-display.conf" >"$k/edited/qualcomm-hamoa-display.conf"
+cp "$k/stock/surface-laptop-7-initramfs.conf" "$k/edited/"
+# stock_case <name> <mkinitcpio dir> <want>
+stock_case() {
+  local name=$1 want=$3 got
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL $1"; }
+    warn() { echo "WARN"; }
+    mkinitcpio_dir=$2
+    # shellcheck disable=SC1091
+    source "$tmp/stock.sh"
+  )
+  got=$(tr '\n' '|' <<<"$got")
+  # shellcheck disable=SC2053 # $want is a glob on purpose
+  if [[ $got == $want ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+stock_case "stock-initramfs: both files as Omarchy writes them: PASS PASS" "$k/stock" "PASS|PASS|"
+stock_case "stock-initramfs: display file missing: WARN (fallback) then PASS" "$k/missing" "WARN|PASS|"
+stock_case "stock-initramfs: neither file: WARN WARN" "$k/none" "WARN|WARN|"
+stock_case "stock-initramfs: hand-edited display file: FAIL naming msm and panel-edp" "$k/edited" \
+  "FAIL */qualcomm-hamoa-display.conf lacks msm panel-edp (*|PASS|"
+
 if ((failures)); then
   echo "$failures case(s) failed" >&2
   exit 1

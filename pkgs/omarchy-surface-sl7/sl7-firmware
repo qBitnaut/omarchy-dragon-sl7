@@ -6,18 +6,23 @@
 # black; without gen70500_sqe.fw the early probe misses and the GPU only
 # comes up on first use (recon run 5).
 #
+# The gen70500 microcode comes from Omarchy's qualcomm-hamoa-display.conf
+# (written on romulus13 by migration 1795274792 and the installer); it is added
+# here only when that file is missing. The zap shader is always added.
+#
 # Each file is looked up in firmware/updates first (where
 # omarchy-surface-sl7-firmware installs the Microsoft files), then in
 # firmware, as plain, .zst or .xz. Missing files are skipped, not fatal.
 
 build() {
   local fw_root=${SL7_FIRMWARE_ROOT:-/usr/lib/firmware}
+  local conf_d=${OMARCHY_SL7_MKINITCPIO_DIR:-/etc/mkinitcpio.conf.d}
   local rel dir suffix src found
-  local -a wanted=(
-    qcom/gen70500_sqe.fw
-    qcom/gen70500_gmu.bin
-    qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn
-  )
+  local -a wanted=()
+  if [[ ! -f $conf_d/qualcomm-hamoa-display.conf ]]; then
+    wanted+=(qcom/gen70500_sqe.fw qcom/gen70500_gmu.bin)
+  fi
+  wanted+=(qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn)
 
   for rel in "${wanted[@]}"; do
     found=0
@@ -43,8 +48,9 @@ build() {
 
 help() {
   cat <<'HELPEOF'
-Adds the Adreno X1-85 (gen70500) firmware and the Surface Laptop 7 GPU zap
-shader to the initramfs, for whichever of plain, .zst and .xz exists under
+Adds the Surface Laptop 7 GPU zap shader to the initramfs, and the Adreno
+X1-85 (gen70500) microcode when Omarchy's qualcomm-hamoa-display.conf is
+missing, for whichever of plain, .zst and .xz exists under
 /usr/lib/firmware/updates or /usr/lib/firmware. Missing files only warn.
 HELPEOF
 }
