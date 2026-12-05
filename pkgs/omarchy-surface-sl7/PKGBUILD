@@ -6,7 +6,7 @@
 
 pkgname=omarchy-surface-sl7
 pkgver=0.1.0
-pkgrel=73
+pkgrel=74
 pkgdesc='Omarchy add-on for the Microsoft Surface Laptop 7 (Snapdragon X): initramfs, UKI device trees, touch resume, firmware installer'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -29,7 +29,9 @@ optdepends=('linux-sl7: the Surface Laptop 7 kernel (7.2.8-3 or later); the add-
             'imagemagick: PNG output in sl7-camera-check'
             'gtk4: the sl7-ir-lab window'
             'python-gobject: the sl7-ir-lab window (PyGObject)'
-            'python-cairo: the sl7-ir-lab live view and graph')
+            'python-cairo: the sl7-ir-lab live view and graph'
+            'omarchy-sl7-dtbs: the IR camera (face unlock) and the 30 fps front camera on linux-omarchy'
+            'dtc: fdtoverlay and fdtget, with which update-uki-dtbs applies omarchy-sl7-dtbs')
 # Omarchy's Surface Laptop 7 support package. Omarchy migration 1795337583 runs
 # `omarchy-pkg-add microsoft-surface-snapdragon-addresses iptsd
 # microsoft-surface-laptop-7-support`, and omarchy-pkg-add decides what is

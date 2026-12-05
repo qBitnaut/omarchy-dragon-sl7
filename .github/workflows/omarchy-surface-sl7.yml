@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - 'pkgs/omarchy-surface-sl7/**'
+      # tests/doctor-provenance.sh checks sl7-doctor's list of reviewed vd55g0
+      # sources against the bridge's.
+      - 'pkgs/sl7-ir-bridge/ir_trust.h'
       - '.github/workflows/omarchy-surface-sl7.yml'
   workflow_dispatch:
 
@@ -58,7 +61,9 @@ jobs:
 
       # --nodeps: omarchy, linux-sl7 and iptsd are not in the ALARM repos
       # (they come from the Omarchy and local repos at install time). The
-      # package is files only, so nothing needs them to build.
+      # package is files only, so nothing needs them to build. The
+      # update-uki-dtbs overlay cases run here too, with Arch's dtc: Ubuntu's
+      # fdtoverlay (1.7.0) renumbers the phandles of nodes an overlay labels.
       - name: Build package in ALARM container
         run: |
           set -euo pipefail
@@ -68,7 +73,8 @@ jobs:
             -v "$PWD/out:/out" \
             "$BUILDER_IMAGE" bash -euxc '
               grep -q "^DisableSandbox" /etc/pacman.conf || sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
-              pacman -Syu --noconfirm --needed base-devel git
+              pacman -Syu --noconfirm --needed base-devel git dtc
+              SL7_REQUIRE_DTC=1 bash /src/tests/update-uki-dtbs.sh
               id builder >/dev/null 2>&1 || useradd -m builder
               cp -r /src /home/builder/build
               chown -R builder:builder /home/builder/build

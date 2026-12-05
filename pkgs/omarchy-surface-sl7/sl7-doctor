@@ -44,12 +44,17 @@ kernel=$(uname -r)
 # not the stock Omarchy ones. On linux-sl7 the kernel carries them. On any other
 # kernel the running tree must carry the marker property that omarchy-sl7-dtbs
 # adds to the root node (omarchy-sl7,dtbs-version, the package version).
-# Ownership of the uki.conf trees is advisory (WARN only) and is not checked on
-# linux-sl7, whose trees update-uki-dtbs copies into /boot/dtbs/qcom (not owned
-# by any package).
+# Ownership of the UKI configuration's trees is advisory (WARN only) and is not
+# checked on linux-sl7, whose trees update-uki-dtbs copies into /boot/dtbs/qcom
+# (not owned by any package). Trees in the directory where update-uki-dtbs
+# applies omarchy-sl7-dtbs' overlay are generated, not owned, and expected.
+# While linux-sl7 is installed, linux-omarchy's UKI is built from the copy of
+# uki.conf that update-uki-dtbs writes, so that copy is the one checked.
 modules_root=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
 dt_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/omarchy-sl7,dtbs-version}
 pacman_bin=${OMARCHY_SL7_PACMAN:-pacman}
+dt_overlaid_dir=${OMARCHY_SL7_OVERLAID_DTB_DIR:-/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom}
+dt_om_config=${OMARCHY_SL7_OMARCHY_UKI_CONFIG:-/etc/omarchy-surface-sl7/uki-linux-omarchy.conf}
 if grep -qx linux-sl7 "$modules_root/$kernel/pkgbase" 2>/dev/null; then
   pass "running kernel is linux-sl7 ($kernel)"
   # Packages no longer depend on linux-sl7, so a kernel installed only as a
@@ -61,12 +66,17 @@ if grep -qx linux-sl7 "$modules_root/$kernel/pkgbase" 2>/dev/null; then
 elif [[ -r $dt_marker ]]; then
   pass "device tree carries the omarchy-sl7-dtbs marker ($(tr -d '\0' <"$dt_marker" 2>/dev/null)) on kernel $kernel"
   if command -v "$pacman_bin" >/dev/null 2>&1; then
-    uki_dtbs=$(sed -n 's/^DeviceTree=//p' "$uki_config" 2>/dev/null | head -n 1)
-    uki_dtbs+=" "$(sed -n 's/^DeviceTreeAuto=//p' "$uki_config" 2>/dev/null | tr ' ,' '\n\n' | grep 'x1e80100-microsoft-romulus13\.dtb$')
+    dt_config=$uki_config
+    if [[ -f $dt_om_config ]] && grep -lx linux-sl7 "$modules_root"/*/pkgbase >/dev/null 2>&1; then
+      dt_config=$dt_om_config
+    fi
+    uki_dtbs=$(sed -n 's/^DeviceTree=//p' "$dt_config" 2>/dev/null | head -n 1)
+    uki_dtbs+=" "$(sed -n 's/^DeviceTreeAuto=//p' "$dt_config" 2>/dev/null | tr ' ,' '\n\n' | grep 'x1e80100-microsoft-romulus13\.dtb$')
     for dtb in $uki_dtbs; do
+      [[ $dtb == "$dt_overlaid_dir"/* ]] && continue
       owner=$("$pacman_bin" -Qoq "$dtb" 2>/dev/null)
       if [[ $owner != omarchy-sl7-dtbs ]]; then
-        warn "uki.conf device tree $dtb is owned by ${owner:-no package}, not omarchy-sl7-dtbs; the UKI may boot the wrong tree"
+        warn "${dt_config##*/} device tree $dtb is owned by ${owner:-no package}, not omarchy-sl7-dtbs; the UKI may boot the wrong tree"
       fi
     done
   fi
@@ -75,7 +85,7 @@ elif grep -qx linux-omarchy "$modules_root/$kernel/pkgbase" 2>/dev/null &&
   # The side-by-side trial: Omarchy's kernel booted once with its own stock
   # trees (linux-omarchy-dtbs) while linux-sl7 stays installed and default.
   # Those trees have no IR camera; the kernel-trial block checks the rest.
-  warn "kernel trial: running linux-omarchy ($kernel) with Omarchy's stock device tree (no omarchy-sl7-dtbs marker): no IR camera, no face unlock; linux-sl7 stays the default"
+  warn "kernel trial: running linux-omarchy ($kernel) with Omarchy's stock device tree (no omarchy-sl7-dtbs marker): no IR camera, no face unlock (install omarchy-sl7-dtbs for them); linux-sl7 stays the default"
 else
   fail "running kernel is $kernel: not linux-sl7 and the device tree lacks the omarchy-sl7-dtbs marker ($dt_marker)"
 fi
@@ -365,14 +375,20 @@ fi
 # must carry its own kernel's romulus13 (the QSPI touchpad and touchscreen
 # bindings differ): linux-sl7's from /boot/dtbs/qcom (uki.conf), linux-omarchy's
 # from /boot/dtbs/linux-omarchy/qcom (the copy update-uki-dtbs writes, which
-# zz-omarchy-sl7-uki-config.conf hands to ukify). linux-omarchy also needs
-# iommu.passthrough=0. Warn only: the trial is opt-in.
+# zz-omarchy-sl7-uki-config.conf hands to ukify). With omarchy-sl7-dtbs
+# installed, linux-omarchy's romulus13 is the one update-uki-dtbs makes with its
+# overlay, in the copy while linux-sl7 is installed and in uki.conf itself
+# after the cut-over. linux-omarchy also needs iommu.passthrough=0. Warn only:
+# the trial is opt-in.
 # BEGIN kernel-trial
 kt_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
 kt_boot=${OMARCHY_SL7_BOOT_ROOT:-/boot}
 kt_sl7_dir=${OMARCHY_SL7_BOOT_DTB_DIR:-/boot/dtbs/qcom}
 kt_om_dir=${OMARCHY_SL7_OMARCHY_DTB_DIR:-/boot/dtbs/linux-omarchy/qcom}
 kt_om_config=${OMARCHY_SL7_OMARCHY_UKI_CONFIG:-/etc/omarchy-surface-sl7/uki-linux-omarchy.conf}
+kt_overlay=${OMARCHY_SL7_DT_OVERLAY:-/usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtbo}
+kt_ov_dir=${OMARCHY_SL7_OVERLAID_DTB_DIR:-/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom}
+kt_uki_config=${uki_config:-/etc/kernel/uki.conf}
 kt_cmdline=${OMARCHY_SL7_PROC_CMDLINE:-/proc/cmdline}
 kt_dt=${OMARCHY_SL7_DT_BASE:-/sys/firmware/devicetree/base}
 kt_r13=x1e80100-microsoft-romulus13.dtb
@@ -416,9 +432,9 @@ if data[:2] == b"MZ":
 print(res[b".dtb"], res[b".dtbauto"])
 PY
 }
-# kt_check_uki <kernel package> <expected dtb>
+# kt_check_uki <kernel package> <expected dtb> [what is lost without it]
 kt_check_uki() {
-  local pkg=$1 want=$2 efi="" f got
+  local pkg=$1 want=$2 lost=${3:-the touchpad and touchscreen} efi="" f got
   for f in "$kt_boot"/EFI/Linux/*_"$pkg".efi "$kt_boot"/efi/EFI/Linux/*_"$pkg".efi; do
     [[ -f $f ]] && { efi=$f; break; }
   done
@@ -434,19 +450,40 @@ kt_check_uki() {
   elif [[ $got == "match match" || $got == "none match" ]]; then
     pass "kernel trial: the $pkg UKI carries $want"
   else
-    warn "kernel trial: the $pkg UKI does not carry $want (.dtb ${got% *}, .dtbauto ${got#* }); booting it loses the touchpad and touchscreen; $kt_fix"
+    warn "kernel trial: the $pkg UKI does not carry $want (.dtb ${got% *}, .dtbauto ${got#* }); booting it loses $lost; $kt_fix"
   fi
 }
 if ((kt_om)); then
   printf 'INFO  kernel trial: booted %s (%s); linux-omarchy is installed%s\n' "$kernel" "${kt_running:-unknown package}" \
     "$( ((kt_sl7)) && echo " next to linux-sl7")"
+  # The romulus13 linux-omarchy's UKI must carry: linux-omarchy-dtbs' own, or
+  # with omarchy-sl7-dtbs the one update-uki-dtbs made with its overlay.
+  kt_om_want=$kt_om_dir
+  kt_om_lost="the touchpad and touchscreen"
+  if [[ -f $kt_overlay ]]; then
+    if [[ -f $kt_ov_dir/$kt_r13 ]]; then
+      kt_om_want=$kt_ov_dir
+      kt_om_lost="the IR camera and face unlock"
+      printf 'INFO  kernel trial: omarchy-sl7-dtbs is installed: linux-omarchy gets romulus13 with its overlay (%s)\n' "$kt_ov_dir"
+    else
+      warn "kernel trial: omarchy-sl7-dtbs is installed but $kt_ov_dir/$kt_r13 is missing (its overlay did not apply, see update-uki-dtbs, or no boot image was built since); linux-omarchy has no IR camera; $kt_fix"
+    fi
+  fi
   if ((kt_sl7)); then
     kt_check_uki linux-sl7 "$kt_sl7_dir/$kt_r13"
-    kt_check_uki linux-omarchy "$kt_om_dir/$kt_r13"
-    if sed -n 's/^DeviceTreeAuto=//p' "$kt_om_config" 2>/dev/null | tr ' ,' '\n\n' | grep -Fqx "$kt_om_dir/$kt_r13"; then
-      pass "kernel trial: $kt_om_config lists linux-omarchy's romulus13"
+    kt_check_uki linux-omarchy "$kt_om_want/$kt_r13" "$kt_om_lost"
+    if sed -n 's/^DeviceTreeAuto=//p' "$kt_om_config" 2>/dev/null | tr ' ,' '\n\n' | grep -Fqx "$kt_om_want/$kt_r13"; then
+      pass "kernel trial: $kt_om_config lists linux-omarchy's romulus13 ($kt_om_want)"
     else
-      warn "kernel trial: $kt_om_config is missing or does not list $kt_om_dir/$kt_r13; the linux-omarchy UKI gets linux-sl7's trees; $kt_fix"
+      warn "kernel trial: $kt_om_config is missing or does not list $kt_om_want/$kt_r13; the linux-omarchy UKI gets linux-sl7's trees or lacks the overlay; $kt_fix"
+    fi
+  elif [[ $kt_om_want == "$kt_ov_dir" ]]; then
+    # After the cut-over the overlaid trees go into uki.conf itself.
+    kt_check_uki linux-omarchy "$kt_om_want/$kt_r13" "$kt_om_lost"
+    if sed -n 's/^DeviceTreeAuto=//p' "$kt_uki_config" 2>/dev/null | tr ' ,' '\n\n' | grep -Fqx "$kt_om_want/$kt_r13"; then
+      pass "kernel trial: $kt_uki_config lists romulus13 with the omarchy-sl7-dtbs overlay"
+    else
+      warn "kernel trial: $kt_uki_config does not list $kt_om_want/$kt_r13; linux-omarchy's UKI lacks the overlay (no IR camera); $kt_fix"
     fi
   fi
   if [[ $kt_running == linux-omarchy ]]; then
@@ -985,29 +1022,46 @@ fi
 # BEGIN ir-gate
 # Mirrors the sl7-ir-bridge emitter gate (warn only: the bridge itself refuses
 # the session). No udev or node-mode check: a root-only sensor node was tried
-# and breaks libcamera on the shared media device. On any kernel except linux-sl7 the bridge lights the emitter
-# only behind the safety-revised vd55g of omarchy-sl7-camera-dkms: bound to the
-# sensor, with /sys/module/vd55g/parameters/omarchy_sl7_ir_safety >= 1. On
-# linux-sl7 (pkgbase, the same test as the dt-provenance block) the bridge does
-# not check the driver and neither does this block.
+# and breaks libcamera on the shared media device. On any kernel except
+# linux-sl7 the bridge lights the emitter only behind a driver it trusts:
+# linux-omarchy's vd55g0 at a reviewed source (/sys/module/vd55g0/srcversion
+# listed in IR_VD55G0_TRUSTED_SRCVERSIONS of sl7-ir-bridge's ir_trust.h, kept in
+# step with ig_vd55g0_trusted below by tests/doctor-provenance.sh), or the
+# safety-revised vd55g of omarchy-sl7-camera-dkms
+# (/sys/module/vd55g/parameters/omarchy_sl7_ir_safety >= 1). On linux-sl7
+# (pkgbase, the same test as the dt-provenance block) the bridge does not check
+# the driver and neither does this block.
 ig_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
 ig_sys=${OMARCHY_SL7_SYSFS:-/sys}
 ig_v4l=${OMARCHY_SL7_V4L_SYSFS:-/sys/class/video4linux}
 ig_marker=${OMARCHY_SL7_DT_MARKER:-/sys/firmware/devicetree/base/omarchy-sl7,dtbs-version}
 ig_bridge=${SL7_IR_BRIDGE_BIN:-/usr/bin/sl7-ir-bridge}
 ig_untrusted=${SL7_IR_BRIDGE_UNTRUSTED:-/run/sl7-ir-bridge/untrusted-driver}
+ig_dt=${OMARCHY_SL7_DT_BASE:-/sys/firmware/devicetree/base}
+ig_vd55g0_trusted="D8D774DA3503A5F69364596"
 if grep -qx linux-sl7 "$ig_modules/$kernel/pkgbase" 2>/dev/null; then
   printf 'INFO  IR emitter gate: linux-sl7 (%s), the bridge does not check the vd55g driver; not checked here either\n' "$kernel"
 else
   ig_variant=0
   [[ $(tr -d '\0' <"$ig_marker" 2>/dev/null) == *+camera-dkms ]] && ig_variant=1
+  # The running tree describes the IR sensor for linux-omarchy's vd55g0
+  # (omarchy-sl7-dtbs' overlay).
+  ig_overlay=0
+  [[ $(tr -d '\0' 2>/dev/null <"$ig_dt/soc@0/cci@ac15000/i2c-bus@0/camera@10/compatible") == st,vd55g0 ]] && ig_overlay=1
   ig_sensor=
   for ig_n in "$ig_v4l"/v4l-subdev*; do
     [[ -r $ig_n/name ]] || continue
     [[ $(<"$ig_n/name") == vd55g* ]] && ig_sensor=${ig_n##*/}
   done
-  if ((ig_variant)) || [[ -n $ig_sensor ]]; then
-    if compgen -G "$ig_sys/bus/i2c/drivers/vd55g/*-0010" >/dev/null; then
+  if ((ig_variant || ig_overlay)) || [[ -n $ig_sensor ]]; then
+    if compgen -G "$ig_sys/bus/i2c/drivers/vd55g0/*-0010" >/dev/null; then
+      ig_src=$(cat "$ig_sys/module/vd55g0/srcversion" 2>/dev/null)
+      if [[ -n $ig_src && " $ig_vd55g0_trusted " == *" $ig_src "* ]]; then
+        pass "IR sensor bound to linux-omarchy's vd55g0 at a reviewed source (srcversion $ig_src)"
+      else
+        warn "IR sensor is bound to vd55g0 with srcversion ${ig_src:-missing}, not a source sl7-ir-bridge trusts; it refuses IR sessions and face unlock falls back to the password until that source is reviewed (its strobe limits) and listed in the bridge"
+      fi
+    elif compgen -G "$ig_sys/bus/i2c/drivers/vd55g/*-0010" >/dev/null; then
       ig_rev=$(cat "$ig_sys/module/vd55g/parameters/omarchy_sl7_ir_safety" 2>/dev/null)
       if [[ $ig_rev =~ ^[0-9]+$ ]] && ((ig_rev >= 1)); then
         pass "IR sensor bound to the safety-revised vd55g (safety revision $ig_rev)"
@@ -1016,8 +1070,10 @@ else
       fi
     elif ((ig_variant)); then
       warn "the camera device tree is active (+camera-dkms) but no vd55g driver is bound at CCI0 0x10; sl7-ir-bridge will refuse IR sessions (modinfo -n vd55g; dkms status)"
+    elif ((ig_overlay)); then
+      warn "the device tree describes the IR camera (omarchy-sl7-dtbs) but no vd55g0 driver is bound at CCI0 0x10: no IR camera, and CAMSS holds back the front camera too (journalctl -k -g 'vd55g0|cci'; modinfo -n vd55g0)"
     else
-      warn "an IR sensor subdevice ($ig_sensor) exists but the safety-revised vd55g driver is not bound at CCI0 0x10; sl7-ir-bridge will refuse IR sessions"
+      warn "an IR sensor subdevice ($ig_sensor) exists but no driver sl7-ir-bridge trusts is bound at CCI0 0x10; sl7-ir-bridge will refuse IR sessions"
     fi
   fi
   if [[ -x $ig_bridge ]]; then
