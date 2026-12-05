@@ -46,4 +46,36 @@ for p in howdy-next-models howdy-next; do
     cp -v "$build"/*.pkg.tar.zst "$out"/
 done
 rm -f "$out"/*-debug-*.pkg.tar.zst
+
+# howdy-next links OpenCV's versioned sonames, so check here, against the
+# libraries it was built with: the builder's opencv meets the PKGBUILD minimum,
+# and every ELF file in the built package resolves all of its libraries.
+opencv_min=$(sed -n "s/^[[:space:]]*'opencv>=\([^']*\)'.*/\1/p" "$src/howdy-next/PKGBUILD")
+opencv_ver=$(pacman -Q opencv | awk '{print $2}')
+echo "ci-build: opencv $opencv_ver (PKGBUILD requires >= ${opencv_min:-?})"
+if [ -z "$opencv_min" ] || [ "$(vercmp "$opencv_ver" "$opencv_min")" -lt 0 ]; then
+    echo "ci-build: opencv $opencv_ver is older than the PKGBUILD minimum" >&2
+    exit 1
+fi
+check=/build/howdy-next-ldd
+rm -rf "$check"
+mkdir -p "$check"
+pkgs=("$out"/howdy-next-3*.pkg.tar.zst)
+bsdtar -C "$check" -xf "${pkgs[0]}"
+elfs=0
+while IFS= read -r -d '' f; do
+    [ "$(head -c4 "$f" | od -An -c | tr -d ' ')" = '177ELF' ] || continue
+    elfs=$((elfs + 1))
+    libs=$(ldd "$f")
+    echo "ci-build: ${f#"$check"/}: $(grep -o 'libopencv_[a-z0-9_]*\.so\.[0-9]*' <<<"$libs" | sort -u | tr '\n' ' ')"
+    if grep 'not found' <<<"$libs"; then
+        echo "ci-build: ${f#"$check"/} has unresolved libraries" >&2
+        exit 1
+    fi
+done < <(find "$check/usr" -type f -print0)
+if [ "$elfs" -eq 0 ]; then
+    echo "ci-build: no ELF files found in ${pkgs[0]}" >&2
+    exit 1
+fi
+echo "ci-build: $elfs ELF files resolve all libraries"
 echo "ci-build: packages in $out"

@@ -11,11 +11,14 @@
 
 pkgname=howdy-next
 pkgver=3.4.2
-pkgrel=5
+pkgrel=6
 pkgdesc='Modern C++ reimplementation of Howdy facial authentication on Linux (aarch64, models in howdy-next-models)'
 arch=('aarch64')
 url='https://github.com/nathawatc/howdy-next'
 license=('GPL-3.0-or-later')
+# The binaries link OpenCV's versioned sonames (libopencv_*.so.501 on 5.1), so
+# every OpenCV soname change needs a rebuild: bump pkgrel and raise the opencv
+# minimum below to the version CI builds against.
 depends=(
 	'acl'
 	'curl>=7.85.0'
@@ -24,7 +27,7 @@ depends=(
 	'libevdev'
 	'libinih>=59'
 	'openssl'
-	'opencv>=5.0.0'
+	'opencv>=5.1.0'
 	'pam'
 	'qt6-base'
 	'yyjson>=0.12.0'

@@ -51,6 +51,18 @@ happens in CI (`.github/workflows/howdy-next.yml`, which uses `ci-build.sh` in t
 pinned `omarchy-pkg-builder` image and uploads both packages as the artifact
 `howdy-next-aarch64`).
 
+## OpenCV rebuilds
+
+The binaries link OpenCV's versioned sonames (`libopencv_*.so.501` on OpenCV 5.1),
+so a package built against one OpenCV release does not load on the next:
+`/usr/lib/howdy/howdy-compare` fails and face unlock stops. Every OpenCV soname
+change needs a rebuild: bump `pkgrel` (never reuse one; it must also sort above
+any local rebuild such as `5.1`) and raise the `opencv>=` minimum to the version
+CI builds against. pkgrel 6 is built against OpenCV 5.1.0 (pkgrel 5 linked
+5.0's `.so.500`). `ci-build.sh` fails the build if the builder's opencv is older
+than the PKGBUILD minimum or if any ELF file in the package has an unresolved
+library, and prints the `libopencv` sonames each one links.
+
 ## Patches
 
 - `0001-fail-configure-on-unresolvable-pkg-config-requires.patch`: upstream commit
