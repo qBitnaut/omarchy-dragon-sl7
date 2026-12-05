@@ -214,11 +214,42 @@ else
   fail "BOOT_ORDER does not start with linux-sl7 ($limine_default)"
 fi
 
-if grep -q '^DeviceTreeAuto=.*x1e80100-microsoft-romulus13\.dtb' "$uki_config" 2>/dev/null; then
-  pass "uki.conf DeviceTreeAuto lists romulus13"
+# UKI device trees. Omarchy's omarchy-update-qualcomm-device-trees writes the
+# block; while linux-sl7 is installed, update-uki-dtbs has it list
+# /boot/dtbs/qcom, where linux-sl7's romulus trees are copied. A block naming
+# another romulus13 (linux-aarch64's, or a /boot/dtbs/linux-omarchy* one) boots
+# linux-sl7 without its touchpad and touchscreen nodes.
+# BEGIN uki-dtbs
+uki_r13_name=x1e80100-microsoft-romulus13.dtb
+sl7_dtb_dir=${OMARCHY_SL7_BOOT_DTB_DIR:-/boot/dtbs/qcom}
+sl7_fix="run: sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs && sudo limine-mkinitcpio"
+uki_block=$(awk '$0 == "# BEGIN OMARCHY QUALCOMM DEVICE TREES" { m = 1; next }
+  $0 == "# END OMARCHY QUALCOMM DEVICE TREES" { m = 0 } m' "$uki_config" 2>/dev/null)
+uki_r13=$(sed -n 's/^DeviceTreeAuto=//p' <<<"$uki_block" | tr ' ,' '\n\n' | grep -m1 "/$uki_r13_name\$")
+uki_own=$(sed -n 's/^DeviceTree=//p' <<<"$uki_block" | head -n 1)
+sl7_kver=""
+for dir in "${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}"/*/; do
+  dir=${dir%/}
+  if [[ -f $dir/pkgbase && $(<"$dir/pkgbase") == linux-sl7 && -f $dir/dtbs/qcom/$uki_r13_name ]]; then
+    sl7_kver=$(printf '%s\n%s\n' "$sl7_kver" "${dir##*/}" | sed '/^$/d' | sort -V | tail -n 1)
+  fi
+done
+if [[ -z $uki_r13 ]]; then
+  fail "uki.conf device tree block (# BEGIN OMARCHY QUALCOMM DEVICE TREES) lacks romulus13 in DeviceTreeAuto; $sl7_fix"
+elif [[ -z $sl7_kver ]]; then
+  pass "uki.conf DeviceTreeAuto lists romulus13 ($uki_r13)"
+elif [[ $uki_r13 != "$sl7_dtb_dir/$uki_r13_name" ]]; then
+  fail "uki.conf DeviceTreeAuto lists $uki_r13, not linux-sl7's ($sl7_dtb_dir/$uki_r13_name); $sl7_fix"
+elif [[ -n $uki_own && ${uki_own%/*} != "$sl7_dtb_dir" ]]; then
+  fail "uki.conf DeviceTree= is $uki_own, outside $sl7_dtb_dir (linux-sl7's trees); $sl7_fix"
+elif [[ ! -r $uki_r13 ]] && ((EUID != 0)); then
+  pass "uki.conf DeviceTreeAuto lists $uki_r13 (not readable as this user; run as root to compare it with linux-sl7 $sl7_kver's)"
+elif cmp -s "$uki_r13" "${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}/$sl7_kver/dtbs/qcom/$uki_r13_name"; then
+  pass "uki.conf DeviceTreeAuto lists linux-sl7 $sl7_kver's romulus13 ($uki_r13)"
 else
-  fail "uki.conf DeviceTreeAuto lacks romulus13"
+  fail "uki.conf DeviceTreeAuto lists $uki_r13, which is missing or differs from linux-sl7 $sl7_kver's; $sl7_fix"
 fi
+# END uki-dtbs
 
 if [[ -e $mkinitcpio_dir/surface_device_modules.conf ]]; then
   fail "$mkinitcpio_dir/surface_device_modules.conf is active"
@@ -571,8 +602,8 @@ else
   printf 'INFO  Limine: limine.conf not readable as this user; timeout/quiet not checked (run as root)\n'
 fi
 
-# DeviceTreeAuto: both writers (update-uki-dtbs here, Omarchy's dtb-uki.sh) list
-# trees from /boot/dtbs/qcom; -el2 trees must never be listed.
+# DeviceTreeAuto: Omarchy's writer (pointed at /boot/dtbs/qcom by
+# update-uki-dtbs while linux-sl7 is installed) never lists -el2 trees.
 dta=$(grep -m1 '^DeviceTreeAuto=' "$uki_config" 2>/dev/null)
 if [[ -n $dta ]]; then
   dta_n=$(grep -o '[^ ,=:]*\.dtb' <<<"$dta" | sort -u | wc -l)

@@ -257,6 +257,71 @@ hook_case "hook: present for the desktop user passes" chris "$tmp/user-hook" "PA
 hook_case "hook: root without a desktop user is INFO, not WARN" root "$tmp/absent" "INFO *"
 hook_case "hook: missing for the desktop user warns with the command" chris "$tmp/absent" "WARN *omarchy-sl7-repo-ensure --user-hook*"
 
+# ---- uki-dtbs block: the UKI's romulus13 must be linux-sl7's while it is installed ----
+sed -n '/^# BEGIN uki-dtbs$/,/^# END uki-dtbs$/p' "$doctor" >"$tmp/ukidtbs.sh"
+if [[ ! -s $tmp/ukidtbs.sh ]]; then
+  echo "FAIL: uki-dtbs block not found in sl7-doctor" >&2
+  exit 1
+fi
+u=$tmp/u
+mkdir -p "$u/sl7mods/7.2.14-sl7/dtbs/qcom" "$u/sl7mods/7.2.15-sl7/dtbs/qcom" "$u/nomods/7.3.6-omarchy" \
+  "$u/boot/qcom" "$u/boot/linux-omarchy/qcom"
+echo linux-sl7 >"$u/sl7mods/7.2.14-sl7/pkgbase"
+echo linux-sl7 >"$u/sl7mods/7.2.15-sl7/pkgbase"
+echo linux-omarchy >"$u/nomods/7.3.6-omarchy/pkgbase"
+echo old-sl7 >"$u/sl7mods/7.2.14-sl7/dtbs/qcom/x1e80100-microsoft-romulus13.dtb"
+echo sl7 >"$u/sl7mods/7.2.15-sl7/dtbs/qcom/x1e80100-microsoft-romulus13.dtb"
+echo sl7 >"$u/boot/qcom/x1e80100-microsoft-romulus13.dtb"
+echo stock >"$u/boot/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb"
+uki_block_of() { # <DeviceTree= value or ""> <DeviceTreeAuto= value>
+  printf '[UKI]\nSecureBootSigningTool=x\n# BEGIN OMARCHY QUALCOMM DEVICE TREES\n[UKI]\n'
+  [[ -n $1 ]] && printf 'DeviceTree=%s\n' "$1"
+  printf 'DeviceTreeAuto=%s\n# END OMARCHY QUALCOMM DEVICE TREES\n' "$2"
+}
+# dtbs_case <name> <modules dir> <uki.conf body> <want>
+dtbs_case() {
+  local name=$1 want=$4 got
+  printf '%s' "$3" >"$tmp/uki.conf"
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    warn() { echo "WARN"; }
+    uki_config=$tmp/uki.conf
+    export OMARCHY_SL7_MODULES_DIR=$2
+    export OMARCHY_SL7_BOOT_DTB_DIR=$u/boot/qcom
+    # shellcheck disable=SC1091
+    source "$tmp/ukidtbs.sh"
+  )
+  got=$(tr '\n' ' ' <<<"$got" | sed 's/ $//')
+  if [[ $got == "$want" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+r13=x1e80100-microsoft-romulus13.dtb
+dtbs_case "uki-dtbs: linux-sl7, block lists linux-sl7's copy: PASS" "$u/sl7mods" \
+  "$(uki_block_of "$u/boot/qcom/$r13" "$u/boot/qcom/x1e80100-crd.dtb $u/boot/qcom/$r13")" "PASS"
+dtbs_case "uki-dtbs: linux-sl7, no DeviceTree= line: PASS" "$u/sl7mods" \
+  "$(uki_block_of "" "$u/boot/qcom/$r13")" "PASS"
+dtbs_case "uki-dtbs: linux-sl7, block lists linux-omarchy's tree: FAIL" "$u/sl7mods" \
+  "$(uki_block_of "$u/boot/linux-omarchy/qcom/$r13" "$u/boot/linux-omarchy/qcom/$r13")" "FAIL"
+dtbs_case "uki-dtbs: linux-sl7, DeviceTree= outside linux-sl7's dir: FAIL" "$u/sl7mods" \
+  "$(uki_block_of "$u/boot/linux-omarchy/qcom/$r13" "$u/boot/qcom/$r13")" "FAIL"
+echo alarm >"$u/boot/qcom/$r13"
+dtbs_case "uki-dtbs: linux-sl7, the listed file is not linux-sl7's: FAIL" "$u/sl7mods" \
+  "$(uki_block_of "" "$u/boot/qcom/$r13")" "FAIL"
+echo sl7 >"$u/boot/qcom/$r13"
+dtbs_case "uki-dtbs: block without romulus13: FAIL" "$u/sl7mods" \
+  "$(uki_block_of "" "$u/boot/qcom/x1e80100-crd.dtb")" "FAIL"
+dtbs_case "uki-dtbs: romulus13 only outside the block: FAIL" "$u/sl7mods" \
+  "DeviceTreeAuto=$u/boot/qcom/$r13
+" "FAIL"
+dtbs_case "uki-dtbs: no linux-sl7, block lists romulus13: PASS" "$u/nomods" \
+  "$(uki_block_of "" "$u/boot/linux-omarchy/qcom/$r13")" "PASS"
+dtbs_case "uki-dtbs: no linux-sl7, no block: FAIL" "$u/nomods" "" "FAIL"
+
 if ((failures)); then
   echo "$failures case(s) failed" >&2
   exit 1
