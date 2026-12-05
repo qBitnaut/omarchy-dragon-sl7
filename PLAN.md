@@ -260,7 +260,7 @@ Surface UEFI (Secure Boot OFF)
 | Omarchy forces Wi-Fi power save **off** everywhere (commit da157fb9, 2026-07-24) | 0.1–0.3 W idle on battery | `sl7-powerd` turns it on when on battery only | — |
 | `omarchy_hooks.conf` resets MODULES, has the `microcode` hook, and assumes Surface ⇒ Intel iGPU | lost modules / noise | our `zz-sl7.conf` sorts last and appends | comment/guard PR |
 | `thunderbolt_module.conf` | initramfs build error | already dropped on aarch64 (#380); verify | done |
-| Stable/rc pacman channels have no `[omarchy]` on aarch64 (dragon `helpers/pacman.sh`); stable mirror is x86-only | missing packages / broken updates | **pin the edge channel**; add `[omarchy-dragon-sl7]` local/remote repo after `[omarchy]` | request aarch64 stable publication |
+| Stable/rc pacman channels have no `[omarchy]` on aarch64 (dragon `helpers/pacman.sh`); stable mirror is x86-only | missing packages / broken updates | was: pin the edge channel. **Resolved:** Omarchy 4.6 publishes aarch64 stable; the laptop runs stable 4.6.0 (2026-12-04) | done (4.6.0) |
 | Hyprland ABI skew: edge `hyprland` wants `libaquamarine.so=13`, ALARM ships 14 | Hyprland won't start | pull `hyprland hyprtoolkit hyprland-guiutils` (and aquamarine) consistently from `[omarchy]` (omarchy-mac `docs/arm-package-sources.md`); CI check that resolves the set | omarchy-pkgs |
 | Battery named `qcom-battmgr-bat`, not `BAT*` | battery widget / low-battery notifications missing | carry #13029 until merged | #13029 |
 | `clk_ignore_unused pd_ignore_unused` (Qualcomm drop-in) | keeps unused clocks/domains powered, so battery cost | Phase 4 A/B test dropping `pd_ignore_unused`, then `clk_ignore_unused` | report data upstream |
@@ -634,7 +634,7 @@ A public repo is safe because no firmware is ever committed or published: only f
 |---|---|---|
 | 1 | Dual-boot vs wipe | **Decided 2026-10-03: wipe**, after Phase 1 is proven on the unit |
 | 2 | Public vs private GitHub repo | **Decided: public**, `qBitnaut/omarchy-dragon-sl7` (free arm64 CI; no blobs ever committed) |
-| 3 | Channel | **Decided: edge** (the only channel with the aarch64 Omarchy runtime) |
+| 3 | Channel | **Decided: stable** (2026-12-04: the laptop moved from edge to stable 4.6.0-1 once Omarchy published aarch64 stable; edge had been the only channel with the aarch64 runtime) |
 | 4 | Reconnaissance boot before our ISO | **Decided: yes** (Phase 0.5) |
 | 5 | Upstreaming appetite | open — recommended: guard/leaf PRs to Omarchy and the ALARM config PR, at minimum |
 

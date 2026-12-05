@@ -16,14 +16,14 @@ LOCK_PIN=e5e5402
 LOCK_PRISTINE_SHA256=1144e7a896f971001276997595f24c0d471ddbf196aee09c83f4f5809b620326
 LOCK_PRISTINE_LOCKVIEW_SHA256=d60d682b6972a179774096fba8ba3d9f3340ff8f1e9e48978ed32db556c5f69f
 
-# sha256 of Omarchy's own stock lock plugin files (omarchy.lock) as shipped in the
-# omarchy 4.5.0-3 package (pacman -Qkk clean; identical at the v4.5.0 tag). They are
-# reported as drift of the stock lock the overlay is compared against. Informational
-# only: nothing is edited because of it. tests/omarchy-compat.sh checks the clone's
-# dependencies against an Omarchy checkout (CI: v4.5.x blocking, dev and quattro advisory).
-LOCK_STOCK_VERSION=4.5.0-3
-LOCK_STOCK_SERVICE_SHA256=cf9da581ab749194d44d5f7f73dc028704373f59dd6b131a90b9c07419fed7c9
-LOCK_STOCK_LOCKVIEW_SHA256=e5ec598e4dfafc0c6acb3ab8de1c3be810437ae943f6888fdcf1f92a6400876a
+# sha256 of Omarchy's own stock lock plugin files (omarchy.lock) at the v4.6.0 tag
+# (stable omarchy 4.6.0-1). They are reported as drift of the stock lock the overlay
+# is compared against. Informational only: nothing is edited because of it.
+# tests/omarchy-compat.sh checks the clone's dependencies against an Omarchy checkout
+# (CI: v4.6.x blocking, dev and quattro advisory).
+LOCK_STOCK_VERSION=4.6.0
+LOCK_STOCK_SERVICE_SHA256=62ee28db8469fe7e57d0b2f950077c483778416402a2ff0d2c06c3c8bf06fe3c
+LOCK_STOCK_LOCKVIEW_SHA256=24b0833d34db9e6b21dc83460c31ddd011f7ac7ae2ddf8257d03e641bfb929bd
 
 # The plugin files the overlay edits, with their pristine hashes ("file|sha256").
 LOCK_FILES=(
@@ -42,11 +42,15 @@ LOCK_FILES=(
 #                                  helper) and Commons.Color (Qt 6.12)
 #   howdy-lock-view-4.0.6.patch    LockView.qml: Commons.Color, plain-text
 #                                  status, key auto-repeat guard
+#   howdy-lock-wake-4.6.patch      Service.qml: `lock wake` IPC, which Omarchy
+#                                  4.6's omarchy-system-lid-open calls
+#                                  (omacom/omarchy#21163)
 LOCK_PATCHES=(
   'howdy-lock-pam.patch|Service.qml|sl7-faceunlock: PAM patch'
   'howdy-lock-state-sync.patch|Service.qml|sl7-faceunlock: lock-state sync'
   'howdy-lock-upstream-4.0.6.patch|Service.qml|sl7-faceunlock: upstream 4.0.6 sync'
   'howdy-lock-view-4.0.6.patch|LockView.qml|sl7-faceunlock: lock-view sync'
+  'howdy-lock-wake-4.6.patch|Service.qml|sl7-faceunlock: lid wake'
 )
 
 # Field accessors for a LOCK_PATCHES / LOCK_FILES entry.
@@ -96,7 +100,7 @@ lock_status() {
   say "patchset=$(lock_patchset_version) applied-patchset=$(lock_recorded_patchset)"
 }
 
-# Compare Omarchy's stock lock files with the 4.5.0-3 hashes:
+# Compare Omarchy's stock lock files with the LOCK_STOCK_VERSION hashes:
 # "matches omarchy X", "differs from omarchy X (stock lock changed; recheck the overlay)",
 # or "absent" when there is no stock lock plugin.
 lock_stock_state() {

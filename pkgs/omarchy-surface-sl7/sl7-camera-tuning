@@ -494,7 +494,7 @@ def main():
 
     if helper_present() is False:
         warn("the installed libcamera has no OV02C10 sensor helper; install libcamera 0.7.2-4.1 or later "
-             "from the omarchy-sl7 repository (sudo pacman -Syu)")
+             "from the omarchy-sl7 repository (omarchy update)")
     info("Restart the camera users so they reload it: systemctl --user restart pipewire wireplumber")
     info("Check the result with: sl7-camera-check")
     return 0
