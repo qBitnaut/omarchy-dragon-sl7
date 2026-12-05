@@ -1,0 +1,18 @@
+--- a/Service.qml
++++ b/Service.qml
+@@ -726,6 +726,15 @@
+       return root.currentlyLocked() ? "true" : "false"
+     }
+
++    // sl7-faceunlock: lid wake (Omarchy 4.6, omacom/omarchy#21163). Opening the
++    // lid calls `omarchy-shell lock wake` and falls back to omarchy-system-wake
++    // unless it answers "ok"; wake through the lock so the blank timer re-arms.
++    function wake(): string {
++      if (!root.currentlyLocked()) return "unlocked"
++      root.runWake()
++      return "ok"
++    }
++
+     function status(): string {
+       return JSON.stringify({
+         locked: root.currentlyLocked(),

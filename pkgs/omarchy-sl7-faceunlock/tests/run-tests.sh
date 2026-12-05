@@ -357,13 +357,14 @@ STUB
   check "lock IPC lock() decides on the live state" bash -c "grep -A8 'function lock(): string' '$svc' | grep -q 'currentlyLocked()'"
   check "lock upstream-4.0.6 marker" grep -q 'sl7-faceunlock: upstream 4.0.6 sync' "$svc"
   check "lock uses the stranded-lock helper" grep -q 'omarchy-hyprland-session-lock-stranded' "$svc"
+  check "lock IPC has wake() for lid open (Omarchy 4.6)" bash -c "grep -q 'sl7-faceunlock: lid wake' '$svc' && grep -A3 'function wake(): string' '$svc' | grep -q 'root.runWake()'"
   lv=$SL7_PLUGIN_DIR/nate.howdy-lock/LockView.qml
   check "lock-view marker" grep -q 'sl7-faceunlock: lock-view sync' "$lv"
   check "lock-view uses Commons.Color" bash -c "grep -q 'Commons.Color' '$lv' && ! grep -E '(^|[^.A-Za-z])Color\\.' '$lv' | grep -vq '^[[:space:]]*//'"
   check "lock-view status text is plain" grep -q 'Text.PlainText' "$lv"
   check "LockView.qml backup kept" test -f "$lv.sl7-orig"
   check "LockView.qml backup is pristine" bash -c "[[ \$(sha256sum '$lv.sl7-orig' | cut -d' ' -f1) == d60d682b6972a179774096fba8ba3d9f3340ff8f1e9e48978ed32db556c5f69f ]]"
-  check "lock status reports each patch" bash -c "for p in howdy-lock-pam howdy-lock-state-sync howdy-lock-upstream-4.0.6 howdy-lock-view-4.0.6; do '$APP' lock status | grep -q \"\$p.patch: applied\" || exit 1; done"
+  check "lock status reports each patch" bash -c "for p in howdy-lock-pam howdy-lock-state-sync howdy-lock-upstream-4.0.6 howdy-lock-view-4.0.6 howdy-lock-wake-4.6; do '$APP' lock status | grep -q \"\$p.patch: applied\" || exit 1; done"
   check "lock status patched=yes" bash -c "'$APP' lock status | grep -q 'patched=yes'"
   check "lock records the patch set" bash -c "[[ -s '$XDG_STATE_HOME/omarchy-sl7-faceunlock/lock-patchset' ]]"
   # upgrade from a PAM-only overlay (previous package): apply adds the missing patch
@@ -445,7 +446,7 @@ STUB
   mkdir -p "$T/omarchy-path/shell/plugins/lock"
   printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/Service.qml"
   printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/LockView.qml"
-  check "lock status: changed stock lock is reported" bash -c "OMARCHY_PATH='$T/omarchy-path' '$APP' lock status | grep -q 'stock-lock=differs from omarchy 4.5.0-3'"
+  check "lock status: changed stock lock is reported" bash -c "OMARCHY_PATH='$T/omarchy-path' '$APP' lock status | grep -q 'stock-lock=differs from omarchy 4.6.0'"
   check "lock status: missing stock lock is reported" bash -c "OMARCHY_PATH='$T/none' '$APP' lock status | grep -q 'stock-lock=absent'"
   check "stock hashes are 64 hex digits" bash -c "source '$LIB/lock.sh' && [[ \$LOCK_STOCK_SERVICE_SHA256 =~ ^[0-9a-f]{64}\$ && \$LOCK_STOCK_LOCKVIEW_SHA256 =~ ^[0-9a-f]{64}\$ ]]"
   # LockView.qml drift: nothing is written, Service.qml included

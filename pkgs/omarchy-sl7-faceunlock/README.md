@@ -254,11 +254,22 @@ follows upstream 4.0.6 lock-state logic:
 These two patches are the ones that depend on the 4.0.6 shell (the stranded-lock
 helper and the `Commons` alias).
 
-### Compatibility with Omarchy 4.5 and parity gaps
+### Following upstream 4.6
 
-The overlay is checked against Omarchy 4.5.0 stable and against edge (the
-`omarchy-dev` pin of the ISO pipeline and the head of `quattro`).
-`tests/omarchy-compat.sh <omarchy-checkout>` applies the four patches to
+- `lock-patch/howdy-lock-wake-4.6.patch` (`Service.qml`): a `wake()` function on
+  the `lock` IPC target. Since Omarchy 4.6 (omacom/omarchy#21163) opening the lid
+  runs `omarchy-system-lid-open`, which calls `omarchy-shell lock wake` and only
+  falls back to a bare `omarchy-system-wake` when the answer is not `ok`. The
+  clone had no `wake()`, so the fallback lit the panel but the lock's blank
+  timer never re-armed. With the patch the lock runs its own wake: the panel
+  lights and blanks again after the usual run-up, as with the stock lock.
+
+### Compatibility with Omarchy 4.6 and parity gaps
+
+The overlay is certified against Omarchy 4.6.0 stable (the release the Surface
+Laptop 7 runs) and checked against edge (the `omarchy-dev` pin of the ISO
+pipeline and the head of `quattro`).
+`tests/omarchy-compat.sh <omarchy-checkout>` applies the five patches to
 nate8199's clone at `e5e5402` in a scratch directory and verifies what the
 patched QML and shell code depend on: the `Commons` and `Ui` exports, the
 `Color.lock.*` tokens, the `Border.surfaceSpec` signature, the `Button` and
@@ -266,8 +277,8 @@ patched QML and shell code depend on: the `Commons` and `Ui` exports, the
 fallback and its `Target not found.` mapping, the `clonedFrom` capability
 inheritance and `addDisabled` in `PluginRegistry.qml`, and that the stock lock
 manifest declares `authentication`. A stock lock whose hashes differ from
-`LOCK_STOCK_*` only warns. CI runs it blocking against `v4.5.0` and the latest
-`v4.5.x` tag, and weekly, advisory only, against the dev pin and `quattro`.
+`LOCK_STOCK_*` only warns. CI runs it blocking against `v4.6.0` and the latest
+`v4.6.x` tag, and weekly, advisory only, against the dev pin and `quattro`.
 
 The clone is nate8199's fork of the stock lock screen, not the stock lock, and
 it is behind it in a few places. Known parity gaps (the stock lock has these,
@@ -277,6 +288,9 @@ the clone does not):
 - Video wallpaper.
 - Translations and right-to-left layout.
 - The 15 s blank timer after wake.
+- The stock lock's own idle monitor (4.6), which blanks a lock lit by a bound
+  key such as volume.
+- The wrong-password shake and the shared desktop wallpaper cache (4.6).
 - The IPC fast path: calls to the stock lock go through the shell socket
   (~5 ms), calls to the clone through `qs ipc` (~45 ms).
 - Focus restore after a VT switch
@@ -293,7 +307,7 @@ is a secondary signal), it disables the plugin and notifies you: the stock lock 
 or, if the disable did not take, how to disable it by hand. Every early return writes a line to
 `journalctl --user -u omarchy-sl7-faceunlock-lock.service`. It never acts while the session is
 locked. `lock status` also reports `stock-lock=`: whether Omarchy's own
-`omarchy.lock` files still match the 4.5.0-3 hashes (informational: a difference means the
+`omarchy.lock` files still match the 4.6.0 hashes (informational: a difference means the
 stock lock changed and the overlay should be rechecked with `tests/omarchy-compat.sh`).
 
 After the package is installed or upgraded, on each Surface Laptop 7, while the

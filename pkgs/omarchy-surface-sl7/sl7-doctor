@@ -11,7 +11,22 @@ cpufreq=${OMARCHY_SL7_CPUFREQ:-/sys/devices/system/cpu/cpufreq}
 pacman_conf=${OMARCHY_SL7_PACMAN_CONF:-/etc/pacman.conf}
 keyring_dir=${OMARCHY_SL7_KEYRING_DIR:-/usr/share/pacman/keyrings}
 pacman_gnupg=${OMARCHY_SL7_GNUPGHOME:-/etc/pacman.d/gnupg}
-user_hook=${OMARCHY_SL7_USER_HOOK:-$HOME/.config/omarchy/hooks/pre-refresh-pacman.d/10-omarchy-sl7-repo}
+# Omarchy's per-user state (refresh-pacman hooks, migration markers) belongs to
+# the desktop user, also when the doctor runs through sudo or pkexec.
+doctor_user=$(id -un)
+doctor_home=$HOME
+if ((EUID == 0)); then
+  if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
+    doctor_user=$SUDO_USER
+  elif [[ ${PKEXEC_UID:-} =~ ^[0-9]+$ ]] && ((PKEXEC_UID != 0)); then
+    doctor_user=$(getent passwd "$PKEXEC_UID" | cut -d: -f1)
+  fi
+  if [[ -n $doctor_user && $doctor_user != root ]]; then
+    doctor_home=$(getent passwd "$doctor_user" | cut -d: -f6)
+    [[ -n $doctor_home ]] || doctor_home=$HOME
+  fi
+fi
+user_hook=${OMARCHY_SL7_USER_HOOK:-$doctor_home/.config/omarchy/hooks/pre-refresh-pacman.d/10-omarchy-sl7-repo}
 
 fails=0
 pass() { printf 'PASS  %s\n' "$1"; }
@@ -157,6 +172,42 @@ if [[ -x /usr/bin/omarchy-sl7-touchpad-defaults && -d $HOME/.config/hypr ]]; the
   fi
 fi
 
+# Boot loader. BOOT_ORDER, the limine-entry-tool drop-in (cmdline, VRR, UKI with
+# the device trees), the update-uki-dtbs hook and the test entries are all Limine.
+# Omarchy 4.6 can move a machine to systemd-boot (omarchy-boot-switch, offered for
+# Secure Boot); on the SL7 none of those pieces would be in effect any more.
+# BEGIN boot-backend
+boot_backend=${OMARCHY_SL7_BOOT_BACKEND:-omarchy-boot-backend}
+boot_hint="do not use Setup > Security > Secure Boot or Update > Secure Bootloader (omarchy-boot-switch) on the SL7"
+if command -v "$boot_backend" >/dev/null 2>&1; then
+  boot_be=$("$boot_backend" 2>/dev/null) || boot_be=
+  boot_managed=$("$boot_backend" --managed 2>/dev/null | tr '\n' ' ') || boot_managed=
+  if [[ $boot_be == limine && $boot_managed != *systemd-boot* ]]; then
+    pass "boot loader is Limine (omarchy-boot-backend)"
+  elif [[ $boot_be == limine ]]; then
+    fail "a switch to systemd-boot is staged on this machine (omarchy-boot-switch status); undo it: sudo omarchy-boot-switch revert. The SL7 Limine setup would be lost; $boot_hint"
+  elif [[ $boot_be == systemd-boot ]]; then
+    fail "boot loader is systemd-boot, not Limine: the SL7 Limine pieces (BOOT_ORDER, cmdline and VRR drop-in, UKI device trees, test entries) are gone. If omarchy-boot-switch status is not finished: sudo omarchy-boot-switch revert; $boot_hint"
+  else
+    fail "omarchy-boot-backend reports \"${boot_be:-nothing}\", not limine (limine-entry-tool missing?); the SL7 boots through Limine; $boot_hint"
+  fi
+else
+  boot_conf=${OMARCHY_SL7_LIMINE_CONF:-}
+  if [[ -z $boot_conf ]]; then
+    for f in /boot/limine.conf /efi/limine.conf /boot/efi/limine.conf; do
+      [[ -e $f ]] && { boot_conf=$f; break; }
+    done
+  fi
+  if [[ -n $boot_conf && -e $boot_conf ]]; then
+    pass "boot loader is Limine ($boot_conf; Omarchy older than 4.6 has no omarchy-boot-backend)"
+  elif [[ -d /boot/loader/entries || -e /usr/lib/snapper/plugins/20-omarchy-boot ]]; then
+    fail "no limine.conf, and systemd-boot is set up: the SL7 Limine pieces are not in effect; $boot_hint"
+  else
+    printf 'INFO  boot loader: no omarchy-boot-backend and limine.conf not visible as this user (ESP umask=0077?); run as root to check\n'
+  fi
+fi
+# END boot-backend
+
 if grep -Eq '^[[:space:]]*BOOT_ORDER="?linux-sl7([ ,"]|$)' "$limine_default" 2>/dev/null; then
   pass "BOOT_ORDER starts with linux-sl7"
 else
@@ -228,11 +279,20 @@ else
   if ((key_ok)); then pass "omarchy-sl7 signing key trusted by pacman"; else fail "omarchy-sl7 signing key not trusted (pacman-key --populate omarchy-sl7)"; fi
 fi
 
+# `omarchy refresh pacman` (also run by a channel switch) rewrites pacman.conf and
+# then runs `omarchy-hook pre-refresh-pacman` as the user who started it, from
+# ~/.config/omarchy/hooks only; Omarchy has no system-wide or root hook. Our user
+# hook puts the omarchy-sl7 repository back before that transaction. Plain
+# `omarchy update` does not rewrite pacman.conf.
+# BEGIN refresh-hook
 if [[ -e $user_hook ]]; then
-  pass "omarchy refresh pacman hook installed for $(id -un)"
+  pass "omarchy refresh pacman hook installed for $doctor_user (no root hook is needed)"
+elif [[ $doctor_user == root ]]; then
+  printf 'INFO  omarchy refresh pacman hooks are per desktop user and never run for root; run sl7-doctor as that user (or through sudo) to check theirs\n'
 else
-  warn "no omarchy refresh pacman hook for $(id -un) (omarchy-sl7-repo-ensure --user-hook)"
+  warn "no omarchy refresh pacman hook for $doctor_user: a channel switch would drop the omarchy-sl7 repository for its upgrade (as $doctor_user, without sudo: omarchy-sl7-repo-ensure --user-hook)"
 fi
+# END refresh-hook
 
 # Battery visible to Omarchy: UPower must list the qcom-battmgr battery and
 # Omarchy's own scripts must find it (temporary patch for omacom/omarchy#13029).
@@ -487,16 +547,19 @@ else
   printf 'INFO  Omarchy platform: omarchy-hw-platform not found (Omarchy older than 4.5, or not on PATH)\n'
 fi
 
-# Limine boot menu: Omarchy migration 1791898365 sets "timeout: 1" and
-# "quiet: yes" in limine.conf unless the user set their own. Read-only report;
+# Limine boot menu: Omarchy migration 1791898365 sets "timeout: 1" (only when
+# limine.conf has no uncommented timeout:) and adds "quiet: yes" when quiet: is
+# missing. It edits those two global lines only: entries, cmdlines, BOOT_ORDER and
+# the test entries are untouched, so it is safe on the SL7. omarchy update runs
+# it (as the desktop user, whose migration state is read here). Read-only report;
 # limine.conf may be unreadable to this user (ESP mounted umask=0077).
 lim_mig=1791898365.sh
-lim_state=${OMARCHY_MIGRATION_STATE:-$HOME/.local/state/omarchy/migrations}
+lim_state=${OMARCHY_MIGRATION_STATE:-$doctor_home/.local/state/omarchy/migrations}
 lim_ship=${OMARCHY_PATH:-/usr/share/omarchy}/migrations
 if [[ -f $lim_state/$lim_mig ]]; then
-  printf 'INFO  Limine: Omarchy migration %s is recorded as run\n' "${lim_mig%.sh}"
+  printf 'INFO  Limine: Omarchy migration %s is recorded as run for %s\n' "${lim_mig%.sh}" "$doctor_user"
 elif [[ -f $lim_ship/$lim_mig ]]; then
-  printf 'INFO  Limine: Omarchy migration %s is pending (omarchy-migrate)\n' "${lim_mig%.sh}"
+  printf 'INFO  Limine: Omarchy migration %s is pending for %s; safe on the SL7 (only timeout/quiet), the next omarchy update runs it (boot menu then hidden: press a key at boot for test entries)\n' "${lim_mig%.sh}" "$doctor_user"
 else
   printf 'INFO  Limine: Omarchy migration %s not shipped by this Omarchy (older than 4.5)\n' "${lim_mig%.sh}"
 fi

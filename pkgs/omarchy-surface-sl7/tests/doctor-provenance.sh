@@ -152,6 +152,111 @@ gate_case "ir gate: no variant, no sensor, bridge installed: silent" 7.3.6-omarc
 gate_case "ir gate: nothing relevant: silent" 7.3.6-omarchy "" "" ""
 gate_case "ir gate: variant, bound, no bridge: driver check only" 7.3.6-omarchy VB 1 "PASS"
 
+# ---- boot-backend block: Limine required (Omarchy 4.6 omarchy-boot-backend) ----
+sed -n '/^# BEGIN boot-backend$/,/^# END boot-backend$/p' "$doctor" >"$tmp/boot.sh"
+if [[ ! -s $tmp/boot.sh ]]; then
+  echo "FAIL: boot-backend block not found in sl7-doctor" >&2
+  exit 1
+fi
+cat >"$tmp/boot-backend" <<'SHIM'
+#!/bin/bash
+d=$(dirname "$0")
+if [[ ${1:-} == --managed ]]; then cat "$d/managed"; else cat "$d/backend"; fi
+SHIM
+chmod +x "$tmp/boot-backend"
+
+# boot_case <name> <backend> <managed> <want>
+boot_case() {
+  local name=$1 want=$4 got
+  printf '%s\n' "$2" >"$tmp/backend"
+  printf '%b' "$3" >"$tmp/managed"
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL $1"; }
+    warn() { echo "WARN"; }
+    export OMARCHY_SL7_BOOT_BACKEND=$tmp/boot-backend
+    # shellcheck disable=SC1091
+    source "$tmp/boot.sh"
+  )
+  got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
+  if [[ $got == "$want" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+boot_case "boot: limine passes" limine 'limine\n' "PASS"
+boot_case "boot: limine with systemd-boot staged fails" limine 'limine\nsystemd-boot\n' "FAIL"
+boot_case "boot: systemd-boot fails" systemd-boot 'systemd-boot\n' "FAIL"
+boot_case "boot: none fails" none '' "FAIL"
+bootmsg=$(
+  pass() { :; }
+  fail() { echo "$1"; }
+  printf 'systemd-boot\n' >"$tmp/backend"
+  export OMARCHY_SL7_BOOT_BACKEND=$tmp/boot-backend
+  # shellcheck disable=SC1091
+  source "$tmp/boot.sh"
+)
+if [[ $bootmsg == *"Setup > Security > Secure Boot"* ]]; then
+  echo "ok   boot: systemd-boot message says not to use Secure Boot"
+else
+  echo "FAIL boot: systemd-boot message lacks the Secure Boot warning: $bootmsg" >&2
+  failures=$((failures + 1))
+fi
+boot_case_fallback() { # <name> <limine.conf path> <want>
+  local name=$1 want=$3 got
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    export OMARCHY_SL7_BOOT_BACKEND=$tmp/no-such-backend
+    export OMARCHY_SL7_LIMINE_CONF=$2
+    # shellcheck disable=SC1091
+    source "$tmp/boot.sh"
+  )
+  got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
+  if [[ $got == "$want" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+: >"$tmp/limine.conf"
+boot_case_fallback "boot: no omarchy-boot-backend, limine.conf present passes" "$tmp/limine.conf" "PASS"
+
+# ---- refresh-hook block: the per-user omarchy refresh pacman hook ----
+sed -n '/^# BEGIN refresh-hook$/,/^# END refresh-hook$/p' "$doctor" >"$tmp/hook.sh"
+if [[ ! -s $tmp/hook.sh ]]; then
+  echo "FAIL: refresh-hook block not found in sl7-doctor" >&2
+  exit 1
+fi
+# hook_case <name> <user> <hook file> <want>
+hook_case() {
+  local name=$1 want=$4 got
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    warn() { echo "WARN $1"; }
+    doctor_user=$2
+    user_hook=$3
+    # shellcheck disable=SC1091
+    source "$tmp/hook.sh"
+  )
+  # shellcheck disable=SC2053 # $want is a glob on purpose
+  if [[ $got == $want ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+: >"$tmp/user-hook"
+hook_case "hook: present for the desktop user passes" chris "$tmp/user-hook" "PASS"
+hook_case "hook: root without a desktop user is INFO, not WARN" root "$tmp/absent" "INFO *"
+hook_case "hook: missing for the desktop user warns with the command" chris "$tmp/absent" "WARN *omarchy-sl7-repo-ensure --user-hook*"
+
 if ((failures)); then
   echo "$failures case(s) failed" >&2
   exit 1

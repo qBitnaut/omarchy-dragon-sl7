@@ -20,6 +20,12 @@ modprobe options line would replace the v4l2loopback options owned by
 `sl7-ir-bridge`, which breaks face unlock. A direct `pacman -S` of one of them
 fails on the conflict.
 
+**Updating.** The Surface Laptop 7 runs Omarchy stable 4.6.0. Update with `omarchy update`
+(or Update > Omarchy in the menu), never with `sudo pacman -Syu`: since 4.6 Omarchy's pacman
+hook `00-omarchy-update-guard.hook` refuses a direct system upgrade, and `omarchy update` is
+also what runs Omarchy's migrations and hooks. Packages from the omarchy-sl7 repository arrive
+through the same `omarchy update`.
+
 **No firmware is in this package.** The Microsoft/Qualcomm files are installed on the
 target by `qcom-firmware-extract` (a dependency, used by the installer) or by
 `omarchy-surface-sl7-firmware` (item 7, manual fallback).
@@ -549,7 +555,7 @@ Two parts:
    builds the usual `libcamera`, `libcamera-ipa`, `libcamera-tools`, `gst-plugin-libcamera` and
    `python-libcamera`). It adds the OV02C10 camera sensor helper (analogue gain in 1/16 steps,
    10-bit black level 64, from upstream patch 28362), without which AGC does not run. It is a
-   plain update: `sudo pacman -Syu`. 4.2 adds a faster AGC start, a statistics window fix for the
+   plain update: `omarchy update`. 4.2 adds a faster AGC start, a statistics window fix for the
    GPU path and reading the contrast and saturation defaults from the tuning file (see
    `pkgs/libcamera-sl7`); 4.1 is enough for colour correction alone. 4.3 stops libcamera from
    registering the infrared camera at all (see "The IR camera is not a libcamera camera" below).
@@ -717,7 +723,11 @@ GStreamer are the way to use it. Status: untested on hardware.
 
 ### 11. `sl7-doctor`
 
-Read-only check (`/usr/bin/sl7-doctor`): running kernel and DT, 3 cpufreq policies, SAM
+Read-only check (`/usr/bin/sl7-doctor`): the boot loader (FAIL unless it is Limine: Omarchy
+4.6's `omarchy-boot-backend`, or `limine.conf` on older Omarchy; a switch to systemd-boot would
+drop `BOOT_ORDER`, the command line and VRR drop-in, the UKI device trees and the test entries,
+so do not use Setup > Security > Secure Boot or `omarchy-boot-switch` on the SL7),
+running kernel and DT, 3 cpufreq policies, SAM
 modules in the initramfs, firmware, iptsd units, `BOOT_ORDER`, uki.conf, no active
 `surface_device_modules.conf`, Pro Audio guard, and the power mode (current source, caps
 applied, whether they match the source), PSR state (`msm.psr_enabled`, whether this boot
@@ -732,10 +742,14 @@ re-enable touchpad multitouch this boot (warn only),
 and whether `sl7-ir-bridge` is stuck in EBUSY (FAIL, with the fix command and the processes that
 hold the IR camera path; `/run/sl7-ir-bridge/ebusy` is written by the bridge after 30 s of failed
 session starts and removed at the next successful session or when the service stops).
-Omarchy 4.5 state is reported read-only: the platform from `omarchy-hw-platform` (PASS for
+Omarchy 4.5/4.6 state is reported read-only: the platform from `omarchy-hw-platform` (PASS for
 `aarch64-qualcomm`, WARN for another answer, INFO when the detector is absent), whether Limine
-migration 1791898365 (boot menu `timeout: 1` and `quiet: yes`) has run and what `limine.conf`
-holds (INFO), the number of device trees in uki.conf's `DeviceTreeAuto` (INFO; WARN if an `-el2`
+migration 1791898365 has run for the desktop user and what `limine.conf` holds (INFO). The
+migration only sets `timeout: 1` when `limine.conf` has no uncommented `timeout:` of its own and
+adds `quiet: yes` when `quiet:` is missing; entries, command lines, `BOOT_ORDER` and the test
+entries are not touched, so it is safe on the SL7 and the next `omarchy update` runs it. With
+`quiet: yes` the menu stays hidden: press a key during the boot timeout to pick a test entry.
+Also reported: the number of device trees in uki.conf's `DeviceTreeAuto` (INFO; WARN if an `-el2`
 tree is listed), and whether mpv has a `hwdec` setting (INFO). OWE Wi-Fi and the RGB camera wiring
 are not checked here; `sl7-camera-check` covers the camera.
 Exit 1 on any failure.
@@ -1165,18 +1179,24 @@ this package win over `[alarm]` and `[omarchy]`. Keeping that line is automated:
 - `omarchy-sl7-repo.service` runs it at boot. This is what enables the repository on a clean
   install: Omarchy's installer replaces the offline pacman.conf (which defines `[omarchy-sl7]`
   as a local directory) with its online one after our package is installed.
-- `omarchy refresh pacman`: at the pinned dragon commit its aarch64 path only rewrites the
-  `[omarchy]` Server line in place, so the Include survives. Omarchy has no system-wide hook
-  location (`omarchy-hook` reads only `~/.config/omarchy/hooks/<name>.d/`), so as a safety net
-  the package ships `10-omarchy-sl7-repo` in `/etc/skel` and the ensure script provisions it
-  for existing users (`--provision-users`, run at install/upgrade and boot). Root never writes
+- `omarchy refresh pacman` (also run by a channel switch, Update > Channel): in Omarchy 4.6 it
+  copies a freshly rendered `/etc/pacman.conf` over the old one, which drops the Include, then
+  runs `omarchy-hook pre-refresh-pacman` as the user who started it and only then the
+  `pacman -Syyuu`. Omarchy has no system-wide or root hook location (`omarchy-hook` reads only
+  `~/.config/omarchy/hooks/<name>.d/` of that user), so the package ships `10-omarchy-sl7-repo`
+  in `/etc/skel` and the ensure script provisions it for existing users (`--provision-users`,
+  run at install/upgrade and boot). The hook puts the Include back before the upgrade, so the
+  omarchy-sl7 builds are not replaced by stock ones; no root hook is needed. A plain
+  `omarchy update` does not rewrite `pacman.conf`. Root never writes
   inside a home directory: each user's copy is installed by that user (`runuser`, clean
   environment), and the install is refused when any directory below `~` on the way is a symlink
   or not owned by the user, so a user cannot turn the boot service into a root file write.
 - Opt out with `touch /etc/pacman.d/omarchy-sl7.disabled`.
 
-`sl7-doctor` checks that the repository is configured and first in order, and that the key is
-trusted.
+`sl7-doctor` checks that the repository is configured and first in order, that the key is
+trusted, and that the desktop user has the `omarchy refresh pacman` hook (under sudo or pkexec
+it checks the invoking user, not root; run as root without one it only prints an INFO). When the
+hook is missing it warns with the command to run as that user: `omarchy-sl7-repo-ensure --user-hook`.
 
 ## Order for an installer
 

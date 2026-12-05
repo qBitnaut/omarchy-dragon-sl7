@@ -288,9 +288,15 @@ If a later Omarchy change drops the repository, `sudo omarchy-sl7-repo-ensure` p
 
 ### Day to day
 
+- The reference laptop runs Omarchy **stable 4.6.0**; the add-on and the Face Unlock lock
+  overlay are certified against it.
 - `omarchy update` carries our packages (`linux-sl7`, `iptsd`, `omarchy-surface-sl7`
   and the face unlock packages), because the repository sits above Omarchy's in
-  `pacman.conf`.
+  `pacman.conf`. Always update through `omarchy update`: Omarchy 4.6 refuses a direct
+  `sudo pacman -Syu`.
+- Keep the Limine boot loader. Do not use Setup > Security > Secure Boot (or
+  `omarchy-boot-switch`): moving to systemd-boot drops the SL7 boot setup. `sl7-doctor`
+  fails if the loader is not Limine.
 - After a kernel update, **power off and on** rather than rebooting. A warm reboot
   can leave some devices in a state a full power cycle clears.
 - Run `sl7-doctor` after updates to check the kernel, firmware, repository and power
