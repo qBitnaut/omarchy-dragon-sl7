@@ -70,6 +70,12 @@ elif [[ -r $dt_marker ]]; then
       fi
     done
   fi
+elif grep -qx linux-omarchy "$modules_root/$kernel/pkgbase" 2>/dev/null &&
+  grep -lx linux-sl7 "$modules_root"/*/pkgbase >/dev/null 2>&1; then
+  # The side-by-side trial: Omarchy's kernel booted once with its own stock
+  # trees (linux-omarchy-dtbs) while linux-sl7 stays installed and default.
+  # Those trees have no IR camera; the kernel-trial block checks the rest.
+  warn "kernel trial: running linux-omarchy ($kernel) with Omarchy's stock device tree (no omarchy-sl7-dtbs marker): no IR camera, no face unlock; linux-sl7 stays the default"
 else
   fail "running kernel is $kernel: not linux-sl7 and the device tree lacks the omarchy-sl7-dtbs marker ($dt_marker)"
 fi
@@ -354,6 +360,112 @@ else
   fail "uki.conf DeviceTreeAuto lists $uki_r13, which is missing or differs from linux-sl7 $sl7_kver's; $sl7_fix"
 fi
 # END uki-dtbs
+
+# Kernel trial: Omarchy's linux-omarchy installed next to linux-sl7. Each UKI
+# must carry its own kernel's romulus13 (the QSPI touchpad and touchscreen
+# bindings differ): linux-sl7's from /boot/dtbs/qcom (uki.conf), linux-omarchy's
+# from /boot/dtbs/linux-omarchy/qcom (the copy update-uki-dtbs writes, which
+# zz-omarchy-sl7-uki-config.conf hands to ukify). linux-omarchy also needs
+# iommu.passthrough=0. Warn only: the trial is opt-in.
+# BEGIN kernel-trial
+kt_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
+kt_boot=${OMARCHY_SL7_BOOT_ROOT:-/boot}
+kt_sl7_dir=${OMARCHY_SL7_BOOT_DTB_DIR:-/boot/dtbs/qcom}
+kt_om_dir=${OMARCHY_SL7_OMARCHY_DTB_DIR:-/boot/dtbs/linux-omarchy/qcom}
+kt_om_config=${OMARCHY_SL7_OMARCHY_UKI_CONFIG:-/etc/omarchy-surface-sl7/uki-linux-omarchy.conf}
+kt_cmdline=${OMARCHY_SL7_PROC_CMDLINE:-/proc/cmdline}
+kt_dt=${OMARCHY_SL7_DT_BASE:-/sys/firmware/devicetree/base}
+kt_r13=x1e80100-microsoft-romulus13.dtb
+kt_fix="run: sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs && sudo limine-mkinitcpio"
+kt_running=$(cat "$kt_modules/$kernel/pkgbase" 2>/dev/null)
+kt_sl7=0 kt_om=0
+for kt_p in "$kt_modules"/*/pkgbase; do
+  [[ -r $kt_p ]] || continue
+  case $(<"$kt_p") in
+  linux-sl7) kt_sl7=1 ;;
+  linux-omarchy) kt_om=1 ;;
+  esac
+done
+# kt_uki_dtb <uki.efi> <dtb>: "<.dtb> <.dtbauto>", each match, other or none:
+# whether the UKI's .dtb section, or any of its .dtbauto sections, is that file.
+kt_uki_dtb() {
+  python3 - "$1" "$2" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+with open(sys.argv[2], "rb") as f:
+    want = f.read()
+res = {b".dtb": "none", b".dtbauto": "none"}
+if data[:2] == b"MZ":
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] == b"PE\0\0":
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        entry = pe + 24 + struct.unpack_from("<H", data, pe + 20)[0]
+        for _ in range(count):
+            name = data[entry:entry + 8].rstrip(b"\0")
+            vsize, _vaddr, rsize, rptr = struct.unpack_from("<IIII", data, entry + 8)
+            if name in res:
+                size = min(vsize, rsize) if vsize else rsize
+                if data[rptr:rptr + size] == want:
+                    res[name] = "match"
+                elif res[name] != "match":
+                    res[name] = "other"
+            entry += 40
+print(res[b".dtb"], res[b".dtbauto"])
+PY
+}
+# kt_check_uki <kernel package> <expected dtb>
+kt_check_uki() {
+  local pkg=$1 want=$2 efi="" f got
+  for f in "$kt_boot"/EFI/Linux/*_"$pkg".efi "$kt_boot"/efi/EFI/Linux/*_"$pkg".efi; do
+    [[ -f $f ]] && { efi=$f; break; }
+  done
+  if [[ -z $efi && ! -r $kt_boot/EFI/Linux && ! -r $kt_boot/efi/EFI/Linux ]]; then
+    # The ESP is root-only (dmask 0077).
+    printf 'INFO  kernel trial: run as root to check the %s UKI in %s\n' "$pkg" "$kt_boot/EFI/Linux"
+  elif [[ -z $efi ]]; then
+    warn "kernel trial: no $pkg UKI under $kt_boot/EFI/Linux; $kt_fix"
+  elif [[ ! -r $efi || ! -r $want ]]; then
+    printf 'INFO  kernel trial: run as root to compare the device tree in %s with %s\n' "$efi" "$want"
+  elif ! got=$(kt_uki_dtb "$efi" "$want" 2>/dev/null); then
+    printf 'INFO  kernel trial: could not read the sections of %s\n' "$efi"
+  elif [[ $got == "match match" || $got == "none match" ]]; then
+    pass "kernel trial: the $pkg UKI carries $want"
+  else
+    warn "kernel trial: the $pkg UKI does not carry $want (.dtb ${got% *}, .dtbauto ${got#* }); booting it loses the touchpad and touchscreen; $kt_fix"
+  fi
+}
+if ((kt_om)); then
+  printf 'INFO  kernel trial: booted %s (%s); linux-omarchy is installed%s\n' "$kernel" "${kt_running:-unknown package}" \
+    "$( ((kt_sl7)) && echo " next to linux-sl7")"
+  if ((kt_sl7)); then
+    kt_check_uki linux-sl7 "$kt_sl7_dir/$kt_r13"
+    kt_check_uki linux-omarchy "$kt_om_dir/$kt_r13"
+    if sed -n 's/^DeviceTreeAuto=//p' "$kt_om_config" 2>/dev/null | tr ' ,' '\n\n' | grep -Fqx "$kt_om_dir/$kt_r13"; then
+      pass "kernel trial: $kt_om_config lists linux-omarchy's romulus13"
+    else
+      warn "kernel trial: $kt_om_config is missing or does not list $kt_om_dir/$kt_r13; the linux-omarchy UKI gets linux-sl7's trees; $kt_fix"
+    fi
+  fi
+  if [[ $kt_running == linux-omarchy ]]; then
+    if tr ' ' '\n' <"$kt_cmdline" 2>/dev/null | grep -qx 'iommu.passthrough=0'; then
+      pass "kernel trial: iommu.passthrough=0 is on the running command line"
+    else
+      warn "kernel trial: iommu.passthrough=0 is missing from $kt_cmdline (linux-omarchy defaults to IOMMU passthrough); check /etc/limine-entry-tool.d/omarchy-surface-sl7-iommu.conf, then sudo limine-mkinitcpio"
+    fi
+    # The running tree's QSPI binding must be linux-omarchy's, not linux-sl7's.
+    if grep -rqaF --include=compatible 'qcom,geni-spi-qspi' "$kt_dt" 2>/dev/null; then
+      warn "kernel trial: the running device tree has linux-sl7's QSPI binding (qcom,geni-spi-qspi): linux-omarchy booted linux-sl7's tree, so no touchpad or touchscreen; $kt_fix"
+    elif grep -rqaF --include=compatible 'qcom,geni-qspi' "$kt_dt" 2>/dev/null; then
+      pass "kernel trial: the running device tree has linux-omarchy's QSPI binding (qcom,geni-qspi)"
+    else
+      printf 'INFO  kernel trial: no QSPI controller found in %s\n' "$kt_dt"
+    fi
+  fi
+fi
+# END kernel-trial
 
 if [[ -e $mkinitcpio_dir/surface_device_modules.conf ]]; then
   fail "$mkinitcpio_dir/surface_device_modules.conf is active"

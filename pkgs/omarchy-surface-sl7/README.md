@@ -112,7 +112,9 @@ it never writes `surface_device_modules.conf` on the SL7. The filter in
   `ENABLE_UKI=yes`, plus `msm.vrr_enabled=1` (8i). Omarchy's own drop-ins keep supplying
   quiet boot (`omarchy-defaults.conf`) and, from `qualcomm/kernel-params.sh`,
   `qualcomm-snapdragon.conf`: `clk_ignore_unused pd_ignore_unused arm64.nopauth
-  systemd.tpm2_wait=0 iommu.passthrough=0`; we do not duplicate them. None of our four
+  systemd.tpm2_wait=0`, and `iommu.passthrough=0` on installs made since Omarchy added it
+  there (no migration adds it to older ones); we do not duplicate them, except
+  `iommu.passthrough=0` (3b). None of our four
   parameters comes from Omarchy on this machine (its `console=tty0` drop-ins are for N1x and
   other models), so all stay; `schedutil` stays while the ppd cpufreq driver is blocked.
   `ENABLE_UKI=yes` also comes from `omarchy-settings` (`/etc/limine-entry-tool.d/omarchy-uki.conf`)
@@ -147,6 +149,122 @@ it never writes `surface_device_modules.conf` on the SL7. The filter in
   (`limine-mkinitcpio-install`, `omarchy-boot-rebuild`) and always exits 0. Without
   `linux-sl7` (after the cut-over to Omarchy's kernel) both do nothing and Omarchy's
   writer picks its directory itself. `update-uki-dtbs --print` is a dry run.
+  With `linux-omarchy` installed next to `linux-sl7`, a third step gives its UKI its own
+  trees (3b).
+
+### 3b. Kernel trial: Omarchy's `linux-omarchy` next to `linux-sl7`
+
+Omarchy's own kernel can be installed beside `linux-sl7` and booted once from the Limine
+menu, while `linux-sl7` stays the default and `linux-aarch64` the rescue entry. It is a
+trial: nothing installs `linux-omarchy`, and removing it restores the previous state.
+
+**One UKI configuration per kernel.** `limine-mkinitcpio` runs the boot pre-hooks once,
+then builds every kernel's UKI with `mkinitcpio --uki`, which hands
+`/etc/kernel/uki.conf` to ukify: one device tree block for every kernel. No tree serves
+both kernels: `linux-sl7` binds the QSPI touchpad and touchscreen as
+`qcom,geni-spi-qspi`, Omarchy's kernel as `qcom,geni-qspi`, so a kernel booted with the
+other one's tree has no touchpad or touchscreen. So, while both are installed:
+
+- `update-uki-dtbs` (step 3, from the same pre-hook) copies `uki.conf`, as step 2 left
+  it, to `/etc/omarchy-surface-sl7/uki-linux-omarchy.conf` and runs Omarchy's writer on
+  the copy with `OMARCHY_QUALCOMM_DTB_DIR=/boot/dtbs/linux-omarchy/qcom`
+  (`linux-omarchy-dtbs`' trees). It installs the copy only if its block lists that
+  directory's romulus13, rewrites it before every image build, and removes it (only a file
+  with its header line) when `linux-omarchy` or `linux-sl7` is gone.
+- `/etc/mkinitcpio.conf.d/zz-omarchy-sl7-uki-config.conf` points mkinitcpio's UKI
+  configuration (`_optukiconfig`, its `--ukiconfig` option) at the copy when the image it
+  builds is for a module tree whose `pkgbase` is `linux-omarchy`, and only if no
+  `--ukiconfig` was given. `linux-sl7` and `linux-aarch64` keep `/etc/kernel/uki.conf`,
+  as before. `_optukiconfig` is a mkinitcpio internal (mkinitcpio 42 reads the
+  drop-ins after `KERNELVERSION` is set and passes it to ukify as `--config`); if a
+  mkinitcpio release renames it, the `linux-omarchy` UKI silently gets `linux-sl7`'s
+  trees, which `sudo sl7-doctor` reports before you boot it.
+- `/etc/limine-entry-tool.d/omarchy-surface-sl7-iommu.conf` adds `iommu.passthrough=0`
+  to `KERNEL_CMDLINE[default]`. Omarchy's kernel defaults to IOMMU passthrough and the
+  laptop's input, audio and Wi-Fi only worked with translation in the 2026-11-24 trial.
+  `linux-sl7` and `linux-aarch64` default to strict translation, so for them it changes
+  nothing. It cannot be a `KERNEL_CMDLINE[linux-omarchy]` line: a kernel's own key
+  replaces `[default]` (root, cryptdevice, quiet) instead of adding to it.
+- `sl7-doctor` (11) has a `kernel trial` block, warn only: as root it compares the
+  device tree sections (`.dtb`, `.dtbauto`) of the `linux-sl7` and `linux-omarchy` UKIs
+  with `/boot/dtbs/qcom` and `/boot/dtbs/linux-omarchy/qcom` romulus13, checks the copy,
+  and on `linux-omarchy` checks `iommu.passthrough=0` in `/proc/cmdline` and that the
+  running tree has the `qcom,geni-qspi` binding. Booted on `linux-omarchy` with Omarchy's
+  stock trees, the device-tree provenance check warns instead of failing.
+
+**What does not work on `linux-omarchy`.** Omarchy's romulus13 tree (linux-omarchy-dtbs
+7.3-106, and its master) has no IR camera node and leaves CCI0 disabled, so there is no
+IR camera, no `sl7-ir-bridge` session and no face unlock: the PAM gate
+(`omarchy-sl7-faceunlock`'s `lid-closed`) sees no `vd55g` sensor and goes straight to the
+password. The IR emitter cannot be lit (no sensor, and the PMIC flash driver stays
+blacklisted). `sl7-ir-bridge` would refuse Omarchy's own `vd55g0` anyway (it trusts only
+`linux-sl7` or the safety-revised DKMS `vd55g`). The kernel has no `v4l2loopback`
+module (that is `linux-omarchy-v4l2loopback`), so `systemd-modules-load.service` fails on
+that boot. The front camera runs at 19.2 MHz (about 19 fps, not 30) because the stock tree
+clocks it so, though 7.3.6-29 carries the 12 MHz driver support. No VRR, no PLD power
+telemetry.
+
+**Trial runbook** (on the laptop, one command at a time; output goes to files in `~`).
+
+1. Update and check the baseline, on `linux-sl7`. `omarchy update` brings this
+   package (0.1.0-73 or later) and rebuilds the UKIs (they gain `iommu.passthrough=0`).
+   Reboot, then:
+
+   ```sh
+   uname -r                                  # 7.3.7-33-sl7-ARCH
+   grep -o 'iommu.passthrough=0' /proc/cmdline
+   sudo sl7-doctor > ~/trial-0-doctor.txt; tail -n 1 ~/trial-0-doctor.txt
+   grep BOOT_ORDER /etc/default/limine       # starts with linux-sl7
+   ```
+
+2. Snapshot: `sudo OMARCHY_PATH=/usr/share/omarchy omarchy-snapshot create`
+3. Install (pulls `systemd-stub-omarchy` if missing, nothing else; every UKI is rebuilt):
+
+   ```sh
+   omarchy-pkg-add linux-omarchy linux-omarchy-dtbs
+   ```
+
+4. Before rebooting, as root, all `kernel trial` lines must be PASS (or INFO):
+
+   ```sh
+   sudo sl7-doctor > ~/trial-1-doctor.txt; grep -E 'kernel trial|uki.conf|BOOT_ORDER' ~/trial-1-doctor.txt
+   ```
+
+   A WARN on the `linux-sl7` UKI means the default entry lost its trees: do not reboot;
+   run `sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs && sudo limine-mkinitcpio`
+   and check again, or roll back (step 7).
+5. Boot `linux-omarchy` once: reboot and keep tapping an arrow key from the Surface
+   logo on. With `quiet: yes` the Limine menu stays hidden unless a key is pressed during
+   its timeout (1 second). Choose the `linux-omarchy` entry (comment
+   `Kernel version: 7.3.6-29-omarchy`) and press Enter. Limine does not remember the
+   choice; the next boot is `linux-sl7` again.
+6. Tests on `linux-omarchy`:
+
+   ```sh
+   uname -r                                  # 7.3.6-29-omarchy
+   sudo sl7-doctor > ~/trial-2-doctor.txt    # kernel trial: PASS for iommu and qcom,geni-qspi
+   journalctl -b -p err > ~/trial-2-errors.txt
+   systemctl --failed > ~/trial-2-failed.txt # systemd-modules-load is expected (v4l2loopback)
+   ```
+
+   Then by hand: touchpad (click, two-finger scroll, drag a selection in a terminal),
+   touchscreen, keyboard, Wi-Fi, Bluetooth, speakers and microphone, front camera
+   (`sl7-camera-check`), `sudo true` asks for the password at once (no face unlock, no
+   hang), lock screen unlocks with the password, battery percentage and charging
+   (`omarchy-battery-status`), a lid close of a minute and back (touchpad, Wi-Fi), and
+   after it `journalctl -b -g 'spi-hid|ath12k' > ~/trial-2-resume.txt`.
+7. Back to `linux-sl7`: reboot (it is the default). To roll back, on `linux-sl7`:
+
+   ```sh
+   omarchy-pkg-drop linux-omarchy-dtbs linux-omarchy
+   sudo limine-mkinitcpio
+   sudo sl7-doctor > ~/trial-3-doctor.txt; tail -n 1 ~/trial-3-doctor.txt
+   ```
+
+   Removing the kernel removes its Limine entry and UKI, the pre-hook removes
+   `/etc/omarchy-surface-sl7/uki-linux-omarchy.conf`, and the doctor's `kernel trial`
+   block goes quiet. `systemd-stub-omarchy` stays (Omarchy installs it on Snapdragon).
+   If the laptop does not come back, boot the snapshot from the Limine menu.
 
 ### 4. Touch
 
@@ -819,7 +937,10 @@ modules in the initramfs (from `/boot/initramfs-linux-sl7*.img`, or with a UKI f
 as this user or has no `.initrd`), Omarchy's generated initramfs drop-ins (item 1: WARN when one
 is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware (the zap shader must be the SL7's in `updates/`: WARN when only the packaged Surface Pro 11 copy is there; the DSP images from either place), iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
 must list romulus13; while `linux-sl7` is installed it must be `/boot/dtbs/qcom`'s copy, identical
-to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL), no active
+to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL),
+with `linux-omarchy` installed the kernel trial (3b: each UKI's device tree, the
+`linux-omarchy` copy of uki.conf, and on that kernel `iommu.passthrough=0` and the running
+QSPI binding; warn only), no active
 `surface_device_modules.conf`, the Wi-Fi and Bluetooth addresses (item 5), Pro Audio guard, and the power mode (current source, caps
 applied, whether they match the source), PSR state (`msm.psr_enabled`, whether this boot
 used the PSR test entry, PSR debugfs nodes and dmesg lines when readable; informational only)
