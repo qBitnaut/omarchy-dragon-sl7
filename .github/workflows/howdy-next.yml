@@ -41,6 +41,9 @@ jobs:
           fi
 
       # Checksums are verified by makepkg (sha256sums in each PKGBUILD).
+      # ci-build.sh then checks, inside the builder, that its opencv meets the
+      # PKGBUILD minimum and that every ELF in howdy-next resolves its libraries
+      # (ldd, failing on "not found"); it prints the libopencv sonames linked.
       - name: Build packages in the Arch Linux ARM builder
         run: |
           set -euo pipefail
