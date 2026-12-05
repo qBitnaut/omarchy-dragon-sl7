@@ -9,7 +9,8 @@
 #   SL7_PREBUILT  directory holding the downloaded *.pkg.tar.* (default /prebuilt)
 #   SL7_SOURCES   directories to build, one PKGBUILD directory each, in
 #                 sub-directories (default /src: /src/omarchy-surface-sl7,
-#                 /src/omarchy-sl7-keyring, /src/upstream/qcom-firmware-extract, /src/upstream/linux-aarch64-pkgbase-shim)
+#                 /src/omarchy-sl7-keyring, /src/upstream/qcom-firmware-extract, /src/upstream/linux-aarch64-pkgbase-shim,
+#                 /src/placeholder/microsoft-surface-laptop-7-firmware)
 #   ARCHINSTALL_VERSION, ARCHINSTALL_SHA256  pinned archinstall (upstream.lock)
 #   SL7_REPO      output repository directory (default /repo)
 set -euo pipefail
@@ -18,7 +19,7 @@ prebuilt="${SL7_PREBUILT:-/prebuilt}"
 src="${SL7_SOURCES:-/src}"
 repo="${SL7_REPO:-/repo}"
 work=/build
-expected=(linux-sl7 linux-sl7-headers iptsd omarchy-surface-sl7 omarchy-sl7-keyring omarchy-sl7-battery qcom-firmware-extract linux-aarch64-pkgbase-shim archinstall)
+expected=(linux-sl7 linux-sl7-headers iptsd omarchy-surface-sl7 omarchy-sl7-keyring omarchy-sl7-battery qcom-firmware-extract linux-aarch64-pkgbase-shim archinstall microsoft-surface-laptop-7-firmware)
 
 grep -q '^DisableSandbox' /etc/pacman.conf ||
 	sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
@@ -48,6 +49,9 @@ build_pkg "$src/omarchy-sl7-keyring"
 build_pkg "$src/omarchy-surface-sl7"
 build_pkg "$src/upstream/qcom-firmware-extract"
 build_pkg "$src/upstream/linux-aarch64-pkgbase-shim"
+# Empty stand-in for Omarchy's microsoft-surface-laptop-7-firmware, which the ISO
+# must not carry (see its PKGBUILD); omarchy update replaces it after install.
+build_pkg "$src/placeholder/microsoft-surface-laptop-7-firmware"
 
 # archinstall: the orchestrator needs 4.4; ALARM extra has 4.5 (API break).
 # arch=any, so the Arch archive package is used as is, checksum-pinned.

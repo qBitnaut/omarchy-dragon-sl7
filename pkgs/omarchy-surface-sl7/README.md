@@ -240,6 +240,17 @@ installs the Surface Pro 11's copy (`c89711a6...`), ours is the Surface Laptop 7
 (`b526e365...`). `qcvss8380.mbn`: the package's (`d52c2887...`) comes from the newer MSI
 26.101.6391.0 and has not been tested with linux-sl7's Iris driver. Ours (`121d6864...`) is the
 one hardware decode and encode were verified with (7b).
+
+The offline installer ISO carries no Microsoft firmware, so it cannot carry that package. Its
+offline mirror holds an empty placeholder of the same name, version 0
+(`installer/placeholder-pkgs/`, never published to the omarchy-sl7 repository), which
+satisfies the dependency. A fresh offline install then runs on the files
+`qcom-firmware-extract` installed from the install stick into `updates/`, all of them, as
+before pkgrel 72. The first online `omarchy update` (a `pacman -Syu`) sees Omarchy's
+`microsoft-surface-laptop-7-firmware` as a newer version and replaces the placeholder; the two
+own no common files. Our `updates/` copies of the DSP files stay where they are (same bytes,
+loaded first) until the next omarchy-surface-sl7 upgrade retires them. `sl7-doctor` prints an
+INFO line while the placeholder is installed.
 Each file is checked against an embedded sha256 list (identical in MSI 26.091.9400.0 and
 26.053.36539.0, the two known packages) before
 anything is installed (all-or-nothing); `--allow-unverified` overrides for a newer MSI.

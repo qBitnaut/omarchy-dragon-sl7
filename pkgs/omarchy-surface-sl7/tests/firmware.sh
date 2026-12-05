@@ -111,17 +111,27 @@ if [[ ! -s $tmp/doc.sh ]]; then
   echo "FAIL: firmware block not found in sl7-doctor" >&2
   exit 1
 fi
-doc_case() { # <name> <fw root> <want>
+# A pacman that knows one package: microsoft-surface-laptop-7-firmware at
+# $FAKE_FW_PKG, or not installed when that is empty.
+cat >"$tmp/fake-pacman" <<'EOF2'
+#!/bin/bash
+[[ $1 == -Q && $2 == microsoft-surface-laptop-7-firmware && -n ${FAKE_FW_PKG:-} ]] || exit 1
+echo "microsoft-surface-laptop-7-firmware $FAKE_FW_PKG"
+EOF2
+chmod +x "$tmp/fake-pacman"
+doc_case() { # <name> <fw root> <want> [installed package version, default 20261115-1]
   local got
   got=$(
     pass() { echo "PASS"; }
     fail() { echo "FAIL"; }
     warn() { echo "WARN"; }
     fw_root=$2
+    pacman_bin=$tmp/fake-pacman
+    export FAKE_FW_PKG=${4-20261115-1}
     # shellcheck disable=SC1091
     source "$tmp/doc.sh"
   )
-  result "$1" "$(tr '\n' ' ' <<<"$got" | sed 's/ $//')" "$3"
+  result "$1" "$(sed 's/^INFO .*/INFO/' <<<"$got" | tr '\n' ' ' | sed 's/ $//')" "$3"
 }
 fresh_tree f
 xz -C crc32 -c "$src/Romulus/qcadsp8380.mbn" >"$tmp/f/fw/qcom/x1e80100/microsoft/Romulus/qccdsp8380.mbn.xz"
@@ -131,6 +141,14 @@ doc_case "doctor: new layout (our zap shader, packaged DSP): PASS PASS PASS" "$t
 rm -rf "$tmp/g"
 mkdir -p "$tmp/g/fw"
 doc_case "doctor: nothing installed: FAIL FAIL FAIL" "$tmp/g/fw" "FAIL FAIL FAIL"
+
+# Offline ISO install: the placeholder package, all firmware ours in updates/.
+rm -rf "$tmp/h"
+install -Dm644 "$src/qcdxkmsuc8380.mbn" "$tmp/h/fw/updates/qcom/x1e80100/microsoft/qcdxkmsuc8380.mbn"
+install -Dm644 "$src/Romulus/qcadsp8380.mbn" "$tmp/h/fw/updates/qcom/x1e80100/microsoft/Romulus/qcadsp8380.mbn"
+install -Dm644 "$src/Romulus/qcadsp8380.mbn" "$tmp/h/fw/updates/qcom/x1e80100/microsoft/Romulus/qccdsp8380.mbn"
+doc_case "doctor: offline install with the placeholder: PASS PASS PASS INFO" "$tmp/h/fw" "PASS PASS PASS INFO" 0-1
+doc_case "doctor: firmware package not installed: PASS PASS PASS WARN" "$tmp/h/fw" "PASS PASS PASS WARN" ""
 
 if ((failures)); then
   echo "$failures case(s) failed" >&2

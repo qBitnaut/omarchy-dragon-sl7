@@ -1,0 +1,37 @@
+# Maintainer: qBitnaut <19711592+qBitnaut@users.noreply.github.com>
+#
+# Installer ISO only: installer/scripts/build-repo.sh builds this into the ISO's
+# local [omarchy-sl7] repository. It is never published to repo-aarch64.
+#
+# omarchy-surface-sl7 depends on Omarchy's microsoft-surface-laptop-7-firmware
+# (the ADSP/CDSP images). The ISO carries no Microsoft firmware: nothing
+# Microsoft or Qualcomm is redistributed from this repository (README.md,
+# "Firmware and licensing"), and installer/scripts/assert-iso.sh enforces it on
+# the ISO. This empty package of the same name, version 0, satisfies the
+# dependency in the offline mirror instead: the ISO build lists [omarchy-sl7]
+# above [omarchy], and pacman takes a dependency from the first repository that
+# has it.
+#
+# On the installed laptop the firmware comes from the install stick's SL7DATA
+# partition through qcom-firmware-extract (firmware/updates), as before. The
+# first online `omarchy update` (pacman -Syu) sees [omarchy]'s
+# microsoft-surface-laptop-7-firmware as a newer version of this package and
+# replaces it; the two own no common files, so nothing conflicts.
+
+pkgname=microsoft-surface-laptop-7-firmware
+pkgver=0
+pkgrel=1
+pkgdesc="Offline installer placeholder (no firmware); omarchy update replaces it with Omarchy's package"
+arch=('any')
+url='https://github.com/qBitnaut/omarchy-dragon-sl7'
+license=('MIT')
+
+package() {
+  install -d "$pkgdir/usr/share/doc/$pkgname"
+  printf '%s\n' \
+    'Placeholder from the Surface Laptop 7 offline installer ISO, which carries no' \
+    "Microsoft firmware. The first omarchy update replaces it with Omarchy's" \
+    'microsoft-surface-laptop-7-firmware. Until then the firmware that' \
+    'qcom-firmware-extract installed from the install stick is used.' \
+    >"$pkgdir/usr/share/doc/$pkgname/PLACEHOLDER"
+}

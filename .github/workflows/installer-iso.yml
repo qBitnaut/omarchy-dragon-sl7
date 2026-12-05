@@ -132,6 +132,7 @@ jobs:
             -v "$PWD/pkgs/omarchy-surface-sl7:/src/omarchy-surface-sl7:ro" \
             -v "$PWD/pkgs/omarchy-sl7-keyring:/src/omarchy-sl7-keyring:ro" \
             -v "$RUNNER_TEMP/upstream:/src/upstream:ro" \
+            -v "$PWD/installer/placeholder-pkgs:/src/placeholder:ro" \
             -v "$PWD/dl:/prebuilt:ro" \
             -v "$PWD/repo:/repo" \
             -e ARCHINSTALL_VERSION -e ARCHINSTALL_SHA256 \
