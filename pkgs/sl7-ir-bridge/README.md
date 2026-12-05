@@ -262,6 +262,47 @@ four only read:
    `IR session refused` line and the state file instead of `emitter ON`. The state file clears
    itself on the next session that passes the gate.
 
+## System sleep
+
+The `vd55g` driver has no system-sleep PM ops, so the sensor must not be streaming when the
+laptop suspends or hibernates. On 2026-12-04 a `systemctl hibernate` went wrong that way: the
+lock screen shown before sleep started a face unlock, the bridge started a session 6 s after
+the hibernate request (while `omarchy-qualcomm-hibernate.service` spent 34 s unloading Wi-Fi
+and the DSPs), the sensor streamed into hibernation, and after resume the machine hung, lost
+Wi-Fi and crashed. Plain suspend (s2idle) has the same exposure.
+
+From package release 12 the bridge watches logind on the system bus (sd-bus, `libsystemd`):
+
+1. At start it subscribes to `PrepareForSleep` and takes a logind delay inhibitor (what
+   `sleep`, who `sl7-ir-bridge`, why `stop the IR camera before sleep`, mode `delay`).
+   `systemd-inhibit --list` shows it.
+2. `PrepareForSleep(true)`: it stops the active session through the normal stop path
+   (emitter dark, CAMSS stream off, sensor released, black frame), from then on refuses new
+   sessions (a consumer that opens the loopback gets no frames and the sensor stays off), and
+   releases the inhibitor so logind goes on. logind waits at most `InhibitDelayMaxSec` (5 s by
+   default); the stop is one session stop, normally well under a second. The journal shows
+   `sleep: stopped session in N ms` (or `sleep: no session active`), then `sleep: delay
+   inhibitor released N ms after PrepareForSleep`, and at most one `sleep: a consumer wants
+   frames, session refused until resume` per sleep.
+3. `PrepareForSleep(false)` (after resume, or a sleep that failed): sessions are allowed again,
+   the inhibitor is re-taken (`resume: sessions allowed again, delay inhibitor re-taken`), and
+   the loopback client count is read again so a consumer that is still streaming gets a
+   session.
+4. Started while logind is already preparing for sleep (its `PreparingForSleep` property): it
+   starts in the sleeping state and takes the inhibitor after resume.
+
+No system bus or no logind: the bridge logs `sleep: no system bus or logind; running without
+sleep protection` once and works as before. That is fail open on purpose: the risk is only
+during sleep, while refusing sessions without a bus would break face unlock on every boot
+where the bus is late or missing. If the bus connection drops later, the bridge reconnects
+once and otherwise drops the inhibitor and runs the same way. If logind refuses the inhibitor
+(it asks polkit, `org.freedesktop.login1.inhibit-delay-sleep`, allowed for everyone by
+default), sessions are still stopped on `PrepareForSleep(true)`, only logind does not wait for
+it; the warning is logged once.
+
+The state machine is in `ir_sleep.c` (unit tested with a fake bus, `test_sleep.c`), the
+sd-bus layer in `ir_logind.c`.
+
 ## Sandbox
 
 Root with only `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` (to read other users' `/proc/<pid>/fd`
@@ -271,7 +312,10 @@ for the EBUSY report; the syscall filter still has no `ptrace`, and `open_by_han
 `ProtectHome`, `PrivateTmp`, `PrivateNetwork`, the kernel and clock protections (except
 `ProtectKernelModules`, which would hide `/usr/lib/modules`, see the gate above),
 `MemoryDenyWriteExecute`, a `@system-service` syscall filter without `@privileged`
-and `@resources`, `MemoryMax=64M`, and a `RuntimeDirectory` (`/run/sl7-ir-bridge`) for the EBUSY
+and `@resources`, `RestrictAddressFamilies=AF_UNIX` (the journal and the system bus socket
+`/run/dbus/system_bus_socket`, which works under `PrivateNetwork` and `ProtectSystem=strict`:
+it is a path socket, and `connect()` needs no writable mount), `MemoryMax=64M`, and a
+`RuntimeDirectory` (`/run/sl7-ir-bridge`) for the EBUSY
 flag file. `ProtectProc=invisible` is gone (it hid the processes it must inspect). `systemd-analyze
 security` was 1.1 OK before these changes; not re-measured.
 It restarts on failure with no start limit.
@@ -307,11 +351,13 @@ It restarts on failure with no start limit.
   PipeWire camera flag) can still list the loopback.
 - Lit frames at Windows' 100 line exposure are dim (stage C: mean 20 of 255, p99 38 at
   default gain). The face detector thresholds in omarchy-sl7-faceunlock are set for that.
-- Not run on hardware: only the repacking logic is unit tested (`make check`).
+- Unit tested (`make check`): the repacking logic, the bound-driver gate, the system sleep
+  state machine (fake bus), and the unit's sandbox against the paths and the system bus the
+  bridge needs (`test_unit.sh`). The sd-bus layer itself is exercised only on the laptop.
 
 ## Build
 
 ```
 make            # sl7-ir-bridge
-make check      # unit tests of the repacking logic
+make check      # unit tests: repacking, driver gate, sleep state machine, unit sandbox
 ```
