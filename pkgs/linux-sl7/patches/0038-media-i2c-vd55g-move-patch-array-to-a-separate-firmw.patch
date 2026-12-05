@@ -12,10 +12,9 @@ Origin: petm5 (Peter Marshall), linux-surface/kernel PR 169 / linux-media series
 Upstream-Status: Submitted (v2); ST questions merging VD55G0 into the VD55G1 driver
 
 ---
- drivers/media/i2c/vd55g-fw.h | 305 +++++++++++++++++++++++++++++++++++
- drivers/media/i2c/vd55g1.c   | 296 +--------------------------------
+ drivers/media/i2c/vd55g-fw.h |  305 ++++++++++++++++++++++++++++++++++++++++++
+ drivers/media/i2c/vd55g1.c   |  296 -----------------------------------------
  2 files changed, 306 insertions(+), 295 deletions(-)
- create mode 100644 drivers/media/i2c/vd55g-fw.h
 
 diff --git a/drivers/media/i2c/vd55g-fw.h b/drivers/media/i2c/vd55g-fw.h
 new file mode 100644
@@ -329,12 +328,12 @@ index 000000000..bc41a57bb
 +	0x00, 0xb9, 0x00, 0x00, 0xb6, 0x85, 0x00, 0x00,
 +};
 diff --git a/drivers/media/i2c/vd55g1.c b/drivers/media/i2c/vd55g1.c
-index 6c0c821ba..27853f0a8 100644
+index 6f458f611..6ac6d165a 100644
 --- a/drivers/media/i2c/vd55g1.c
 +++ b/drivers/media/i2c/vd55g1.c
-@@ -140,301 +140,7 @@
- #define VD55G1_MODEL_ID_NAME(id) \
- 	((id) == VD55G1_MODEL_ID_VD55G1 ? "vd55g1" : "vd65g4")
+@@ -167,301 +167,7 @@ static const struct vd55g1_version vd55g1_versions[] = {
+ 	},
+ };
  
 -static const u8 vd55g1_patch_array[] = {
 -	0x44, 0x03, 0x09, 0x02, 0xe6, 0x01, 0x42, 0x00, 0xea, 0x01, 0x42, 0x00,
@@ -635,6 +634,3 @@ index 6c0c821ba..27853f0a8 100644
  
  static const char * const vd55g1_tp_menu[] = {
  	"Disabled",
--- 
-2.55.0
-

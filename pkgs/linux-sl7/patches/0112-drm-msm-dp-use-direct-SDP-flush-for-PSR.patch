@@ -16,15 +16,15 @@ Origin: Omarchy linux-omarchy-aarch64 2146-drm-msm-dp-use-direct-SDP-flush-for-P
 Upstream-Status: Unknown: no upstream posting named in the Omarchy header; not in 7.2.12
 
 ---
- drivers/gpu/drm/msm/dp/dp_ctrl.c | 9 +++++++++
+ drivers/gpu/drm/msm/dp/dp_ctrl.c |    9 +++++++++
  1 file changed, 9 insertions(+)
 
 diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-index 9024abdc2c56..cd4a73269716 100644
+index a83ff0be6..059d2b00d 100644
 --- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
 +++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-@@ -1855,6 +1855,15 @@ void msm_dp_ctrl_config_psr(struct msm_dp_ctrl *msm_dp_ctrl)
- 	if (!ctrl->panel->psr_cap.version)
+@@ -1895,6 +1895,15 @@ void msm_dp_ctrl_config_psr(struct msm_dp_ctrl *msm_dp_ctrl,
+ 	if (!panel->psr_cap.version)
  		return;
  
 +	/*

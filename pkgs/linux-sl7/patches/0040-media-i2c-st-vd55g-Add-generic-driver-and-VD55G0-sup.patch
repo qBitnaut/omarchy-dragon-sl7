@@ -27,25 +27,32 @@ carried.
 Co-authored-by: Fernando Rimoli <119756054+femito1@users.noreply.github.com>
 Signed-off-by: Peter Marshall <pm@petermarshall.ca>
 
+[backport note: on 7.3.7 only the removal of vd55g1.c is regenerated
+against the 7.3.7 file (after 0038). The new vd55g.c is unchanged from
+the 7.2 queue, so the 7.3 vd55g1 changes (vd55g4 support 7a1e5239ae,
+version detection by COLOR_VERSION, the pixel rate fix 92a59c24cb and
+the format fixes e4a4f2e3b9, 3e275097e2, 113a84d6ba) are not ported into
+vd55g.c: the driver behaves as it did on 7.2 for every sensor, and
+st,vd55g4 has no driver.]
+
 Origin: https://github.com/linux-surface/kernel/pull/169 (petm5),
         posted as linux-media series 1169036 (v2, 2026-09-18)
 Upstream-Status: Submitted (v2; ST's Benjamin Mugnier questions merging
         VD55G0 into the VD55G1 driver)
+
 ---
- MAINTAINERS                |    9 +-
- drivers/media/i2c/Kconfig  |   10 +-
- drivers/media/i2c/Makefile |    2 +-
- drivers/media/i2c/vd55g.c  | 2244 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- drivers/media/i2c/vd55g1.c | 1781 -----------------------------
- 5 files changed, 2249 insertions(+), 1791 deletions(-)
- create mode 100644 drivers/media/i2c/vd55g.c
- delete mode 100644 drivers/media/i2c/vd55g1.c
+ MAINTAINERS                |    9
+ drivers/media/i2c/Kconfig  |   10
+ drivers/media/i2c/Makefile |    2
+ drivers/media/i2c/vd55g.c  | 2244 ++++++++++++++++++++++++++++++++++++++++++++
+ drivers/media/i2c/vd55g1.c | 1812 ------------------------------------
+ 5 files changed, 2255 insertions(+), 1822 deletions(-)
 
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 160943915..2e01f6868 100644
+index 663be6c55..00df2494d 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -25662,13 +25662,14 @@ F:	Documentation/devicetree/bindings/hwmon/st,tsc1641.yaml
+@@ -25977,13 +25977,14 @@ F:	Documentation/devicetree/bindings/hwmon/st,tsc1641.yaml
  F:	Documentation/hwmon/tsc1641.rst
  F:	drivers/hwmon/tsc1641.c
  
@@ -63,7 +70,7 @@ index 160943915..2e01f6868 100644
  
  ST VD56G3 IMAGE SENSOR DRIVER
  M:	Benjamin Mugnier <benjamin.mugnier@foss.st.com>
-@@ -28283,7 +28284,7 @@ F:	drivers/media/i2c/mt*
+@@ -28620,7 +28621,7 @@ F:	drivers/media/i2c/mt*
  F:	drivers/media/i2c/og*
  F:	drivers/media/i2c/ov*
  F:	drivers/media/i2c/s5*
@@ -73,10 +80,10 @@ index 160943915..2e01f6868 100644
  F:	drivers/media/i2c/vgxy61.c
  
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
-index 5d173e0ec..25b09ec08 100644
+index 5c52007f9..601b6a54c 100644
 --- a/drivers/media/i2c/Kconfig
 +++ b/drivers/media/i2c/Kconfig
-@@ -815,16 +815,16 @@ config VIDEO_T4KA3
+@@ -838,16 +838,16 @@ config VIDEO_T4KA3
  	  To compile this driver as a module, choose M here: the
  	  module will be called t4ka3.
  
@@ -99,10 +106,10 @@ index 5d173e0ec..25b09ec08 100644
  config VIDEO_VD56G3
  	tristate "ST VD56G3 sensor support"
 diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
-index e45359efe..b40b6020e 100644
+index d04bd5724..b76a2f157 100644
 --- a/drivers/media/i2c/Makefile
 +++ b/drivers/media/i2c/Makefile
-@@ -164,7 +164,7 @@ obj-$(CONFIG_VIDEO_TW9910) += tw9910.o
+@@ -166,7 +166,7 @@ obj-$(CONFIG_VIDEO_TW9910) += tw9910.o
  obj-$(CONFIG_VIDEO_UDA1342) += uda1342.o
  obj-$(CONFIG_VIDEO_UPD64031A) += upd64031a.o
  obj-$(CONFIG_VIDEO_UPD64083) += upd64083.o
@@ -113,7 +120,7 @@ index e45359efe..b40b6020e 100644
  obj-$(CONFIG_VIDEO_VP27SMPX) += vp27smpx.o
 diff --git a/drivers/media/i2c/vd55g.c b/drivers/media/i2c/vd55g.c
 new file mode 100644
-index 000000000..8c504aeef
+index 000000000..70a2ba8bf
 --- /dev/null
 +++ b/drivers/media/i2c/vd55g.c
 @@ -0,0 +1,2244 @@
@@ -2363,10 +2370,10 @@ index 000000000..8c504aeef
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/media/i2c/vd55g1.c b/drivers/media/i2c/vd55g1.c
 deleted file mode 100644
-index 27853f0a8..000000000
+index 6ac6d165a..000000000
 --- a/drivers/media/i2c/vd55g1.c
 +++ /dev/null
-@@ -1,1781 +0,0 @@
+@@ -1,1812 +0,0 @@
 -// SPDX-License-Identifier: GPL-2.0
 -/*
 - * Driver for VD55G1 global shutter sensor family driver
@@ -2398,11 +2405,7 @@ index 27853f0a8..000000000
 -
 -/* Register Map */
 -#define VD55G1_REG_MODEL_ID				CCI_REG32_LE(0x0000)
--#define VD55G1_MODEL_ID_VD55G1				0x53354731 /* Mono */
--#define VD55G1_MODEL_ID_VD65G4				0x53354733 /* RGB */
--#define VD55G1_REG_REVISION				CCI_REG16_LE(0x0004)
--#define VD55G1_REVISION_CCB				0x2020
--#define VD55G1_REVISION_BAYER				0x3030
+-#define VD55G1_REG_COLOR_VERSION			CCI_REG32_LE(0x0670)
 -#define VD55G1_REG_FWPATCH_REVISION			CCI_REG16_LE(0x0012)
 -#define VD55G1_REG_FWPATCH_START_ADDR			CCI_REG8(0x2000)
 -#define VD55G1_REG_SYSTEM_FSM				CCI_REG8(0x001c)
@@ -2506,8 +2509,39 @@ index 27853f0a8..000000000
 -#define VD55G1_MIPI_RATE_MIN				(250 * MEGA)
 -#define VD55G1_MIPI_RATE_MAX				(1200 * MEGA)
 -
--#define VD55G1_MODEL_ID_NAME(id) \
--	((id) == VD55G1_MODEL_ID_VD55G1 ? "vd55g1" : "vd65g4")
+-enum vd55g1_model_id {
+-	VD55G1_MODEL_ID_2 = 0x53354731,
+-	VD55G1_MODEL_ID_3 = 0x53354733,
+-};
+-
+-enum vd55g1_color_version {
+-	VD55G1_COLOR_VERSION_MONO,
+-	VD55G1_COLOR_VERSION_BAYER,
+-};
+-
+-struct vd55g1_version {
+-	char *name;
+-	enum vd55g1_model_id id;
+-	enum vd55g1_color_version color;
+-};
+-
+-static const struct vd55g1_version vd55g1_versions[] = {
+-	{
+-		.name  = "vd55g1",
+-		.id    = VD55G1_MODEL_ID_2,
+-		.color = VD55G1_COLOR_VERSION_MONO,
+-	},
+-	{
+-		.name  = "vd55g4",
+-		.id    = VD55G1_MODEL_ID_3,
+-		.color = VD55G1_COLOR_VERSION_MONO,
+-	},
+-	{
+-		.name  = "vd65g4",
+-		.id    = VD55G1_MODEL_ID_3,
+-		.color = VD55G1_COLOR_VERSION_BAYER,
+-	},
+-};
 -
 -#include "vd55g-fw.h"
 -
@@ -2609,7 +2643,7 @@ index 27853f0a8..000000000
 -
 -struct vd55g1 {
 -	struct device *dev;
--	unsigned int id;
+-	const struct vd55g1_version *version;
 -	struct v4l2_subdev sd;
 -	struct media_pad pad;
 -	struct regulator_bulk_data supplies[ARRAY_SIZE(vd55g1_supply_name)];
@@ -2700,20 +2734,28 @@ index 27853f0a8..000000000
 -
 -static u32 vd55g1_get_fmt_code(struct vd55g1 *sensor, u32 code)
 -{
+-	u32 fallback_code;
 -	unsigned int i, j;
 -
--	if (sensor->id == VD55G1_MODEL_ID_VD55G1)
--		return code;
--
--	for (i = 0; i < ARRAY_SIZE(vd55g1_mbus_formats_bayer); i++) {
--		for (j = 0; j < ARRAY_SIZE(vd55g1_mbus_formats_bayer[i]); j++) {
--			if (vd55g1_mbus_formats_bayer[i][j] == code)
--				goto adapt_bayer_pattern;
+-	if (sensor->version->color == VD55G1_COLOR_VERSION_MONO) {
+-		fallback_code = vd55g1_mbus_formats_mono[0];
+-		for (i = 0; i < ARRAY_SIZE(vd55g1_mbus_formats_mono); i++)
+-			if (vd55g1_mbus_formats_mono[i] == code)
+-				return code;
+-	} else {
+-		fallback_code = vd55g1_mbus_formats_bayer[0][0];
+-		for (i = 0; i < ARRAY_SIZE(vd55g1_mbus_formats_bayer); i++) {
+-			for (j = 0;
+-			     j < ARRAY_SIZE(vd55g1_mbus_formats_bayer[i]);
+-			     j++) {
+-				if (vd55g1_mbus_formats_bayer[i][j] == code)
+-					goto adapt_bayer_pattern;
+-			}
 -		}
 -	}
 -	dev_warn(sensor->dev, "Unsupported mbus format: 0x%x\n", code);
 -
--	return code;
+-	return fallback_code;
 -
 -adapt_bayer_pattern:
 -	j = 0;
@@ -2724,12 +2766,6 @@ index 27853f0a8..000000000
 -	}
 -
 -	return vd55g1_mbus_formats_bayer[i][j];
--}
--
--static s32 vd55g1_get_pixel_rate(struct vd55g1 *sensor,
--				 struct v4l2_mbus_framefmt *format)
--{
--	return sensor->mipi_rate / vd55g1_get_fmt_bpp(format->code);
 -}
 -
 -static unsigned int vd55g1_get_hblank_min(struct vd55g1 *sensor,
@@ -3257,8 +3293,8 @@ index 27853f0a8..000000000
 -	u64 patch;
 -	int ret = 0;
 -
--	/* vd55g1 needs a patch while vd65g4 does not */
--	if (sensor->id == VD55G1_MODEL_ID_VD55G1) {
+-	/* Version 2 needs a patch while version 3 does not */
+-	if (sensor->version->id == VD55G1_MODEL_ID_2) {
 -		vd55g1_write_array(sensor, VD55G1_REG_FWPATCH_START_ADDR,
 -				   sizeof(vd55g1_patch_array),
 -				   vd55g1_patch_array, &ret);
@@ -3330,7 +3366,7 @@ index 27853f0a8..000000000
 -	struct vd55g1 *sensor = to_vd55g1(sd);
 -	u32 base_code;
 -
--	if (sensor->id == VD55G1_MODEL_ID_VD55G1) {
+-	if (sensor->version->color != VD55G1_COLOR_VERSION_BAYER) {
 -		if (code->index >= ARRAY_SIZE(vd55g1_mbus_formats_mono))
 -			return -EINVAL;
 -		base_code = vd55g1_mbus_formats_mono[code->index];
@@ -3366,12 +3402,6 @@ index 27853f0a8..000000000
 -	expo_max = frame_length - VD55G1_EXPO_MAX_TERM;
 -	ret = __v4l2_ctrl_modify_range(sensor->expo_ctrl, 0, expo_max, 1,
 -				       VD55G1_EXPO_DEF);
--	if (ret)
--		return ret;
--
--	/* Update pixel rate to reflect new bpp */
--	ret = __v4l2_ctrl_s_ctrl_int64(sensor->pixel_rate_ctrl,
--				       vd55g1_get_pixel_rate(sensor, format));
 -	if (ret)
 -		return ret;
 -
@@ -3446,13 +3476,13 @@ index 27853f0a8..000000000
 -	if (ret)
 -		return ret;
 -
--	if (sensor->id == VD55G1_MODEL_ID_VD55G1)
+-	if (sensor->version->color != VD55G1_COLOR_VERSION_BAYER)
 -		code = vd55g1_mbus_formats_mono[0];
 -	else
 -		code = vd55g1_mbus_formats_bayer[0][0];
--	vd55g1_update_pad_fmt(sensor,
--			      &vd55g1_supported_modes[VD55G1_MODE_IDX_DEF],
--			      vd55g1_get_fmt_code(sensor, code), &fmt.format);
+-	fmt.format.code = vd55g1_get_fmt_code(sensor, code);
+-	fmt.format.width = vd55g1_supported_modes[VD55G1_MODE_IDX_DEF].width;
+-	fmt.format.height = vd55g1_supported_modes[VD55G1_MODE_IDX_DEF].height;
 -
 -	return vd55g1_set_pad_fmt(sd, sd_state, &fmt);
 -}
@@ -3638,7 +3668,6 @@ index 27853f0a8..000000000
 -		v4l2_subdev_state_get_crop(state, 0);
 -	struct v4l2_mbus_framefmt *format =
 -		v4l2_subdev_state_get_format(state, 0);
--	s32 pixel_rate = vd55g1_get_pixel_rate(sensor, format);
 -	int ret;
 -
 -	v4l2_ctrl_handler_init(hdl, 16);
@@ -3680,7 +3709,7 @@ index 27853f0a8..000000000
 -	sensor->pixel_rate_ctrl = v4l2_ctrl_new_std(hdl, ops,
 -						    V4L2_CID_PIXEL_RATE, 1,
 -						    INT_MAX, 1,
--						    pixel_rate);
+-						    sensor->pixel_clock);
 -	if (sensor->pixel_rate_ctrl)
 -		sensor->pixel_rate_ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 -	sensor->ae_lock_ctrl = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_3A_LOCK,
@@ -3733,38 +3762,46 @@ index 27853f0a8..000000000
 -	return ret;
 -}
 -
+-static const struct vd55g1_version *
+-vd55g1_get_version(enum vd55g1_model_id id,
+-		   enum vd55g1_color_version color)
+-{
+-	for (unsigned int i = 0; i < ARRAY_SIZE(vd55g1_versions); i++) {
+-		if (vd55g1_versions[i].id == id &&
+-		    vd55g1_versions[i].color == color)
+-			return &vd55g1_versions[i];
+-	}
+-
+-	return NULL;
+-}
+-
 -static int vd55g1_detect(struct vd55g1 *sensor)
 -{
--	unsigned int dt_id = (uintptr_t)device_get_match_data(sensor->dev);
--	u64 rev, id;
--	int ret;
+-	const struct vd55g1_version *dt_version =
+-		device_get_match_data(sensor->dev);
+-	const struct vd55g1_version *version;
+-	u64 color, id;
+-	int ret = 0;
 -
--	ret = vd55g1_read(sensor, VD55G1_REG_MODEL_ID, &id, NULL);
+-	vd55g1_read(sensor, VD55G1_REG_MODEL_ID, &id, &ret);
+-	vd55g1_read(sensor, VD55G1_REG_COLOR_VERSION, &color, &ret);
 -	if (ret)
 -		return ret;
 -
--	if (id != VD55G1_MODEL_ID_VD55G1 && id != VD55G1_MODEL_ID_VD65G4) {
--		dev_warn(sensor->dev, "Unsupported sensor id 0x%x\n",
--			 (u32)id);
+-	version = vd55g1_get_version(id, color);
+-	if (!version) {
+-		dev_warn(sensor->dev, "Unsupported sensor version, expected %s\n",
+-			 dt_version->name);
 -		return -ENODEV;
 -	}
--	if (id != dt_id) {
--		dev_err(sensor->dev, "Probed sensor %s and device tree definition (%s) mismatch",
--			VD55G1_MODEL_ID_NAME(id), VD55G1_MODEL_ID_NAME(dt_id));
+-	if (version->id != dt_version->id ||
+-	    version->color != dt_version->color) {
+-		dev_err(sensor->dev, "Probed sensor version %s and device tree definition %s mismatch",
+-			version->name, dt_version->name);
 -		return -ENODEV;
 -	}
--	sensor->id = id;
 -
--	ret = vd55g1_read(sensor, VD55G1_REG_REVISION, &rev, NULL);
--	if (ret)
--		return ret;
--
--	if ((id == VD55G1_MODEL_ID_VD55G1 && rev != VD55G1_REVISION_CCB) &&
--	    (id == VD55G1_MODEL_ID_VD65G4 && rev != VD55G1_REVISION_BAYER)) {
--		dev_err(sensor->dev, "Unsupported sensor revision 0x%x for sensor %s\n",
--			(u16)rev, VD55G1_MODEL_ID_NAME(id));
--		return -ENODEV;
--	}
+-	sensor->version = version;
 -
 -	return 0;
 -}
@@ -4122,8 +4159,9 @@ index 27853f0a8..000000000
 -}
 -
 -static const struct of_device_id vd55g1_dt_ids[] = {
--	{ .compatible = "st,vd55g1", .data = (void *)VD55G1_MODEL_ID_VD55G1 },
--	{ .compatible = "st,vd65g4", .data = (void *)VD55G1_MODEL_ID_VD65G4 },
+-	{ .compatible = "st,vd55g1", .data = (void *)&vd55g1_versions[0] },
+-	{ .compatible = "st,vd55g4", .data = (void *)&vd55g1_versions[1] },
+-	{ .compatible = "st,vd65g4", .data = (void *)&vd55g1_versions[2] },
 -	{ /* sentinel */ }
 -};
 -MODULE_DEVICE_TABLE(of, vd55g1_dt_ids);
@@ -4148,6 +4186,3 @@ index 27853f0a8..000000000
 -MODULE_AUTHOR("Sylvain Petinot <sylvain.petinot@foss.st.com>");
 -MODULE_DESCRIPTION("VD55G1 camera subdev driver");
 -MODULE_LICENSE("GPL");
--- 
-2.55.0
-

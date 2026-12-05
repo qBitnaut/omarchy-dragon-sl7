@@ -24,12 +24,33 @@ default the kernel behaves as before: no vrr_capable property, no MSA
 ignore, no AVR programming. The patch is untested by upstream on this
 panel; expect rough edges (see the omarchy-sl7-test-entry VRR preset).
 
+[backport note: refreshed for 7.3.7, where the EDID read moved from
+msm_dp_panel_read_sink_caps() (now msm_dp_panel_read_link_caps()) to
+msm_dp_display_process_hpd_high(). The vrr_capable update moves with it
+and runs after the EDID connector update, as before; it reads the DPCD
+through dp->panel. The other hunks are unchanged.]
+
 Origin: https://github.com/scuggo/x1e-nixos kernel/modules/msm-vrr/msm-vrr-avr.patch (HEAD ca7db70, 2026-07-01); scuggo (GPL-2.0 kernel patch)
 Upstream-Status: Inappropriate (experimental; mainline msm has no vrr_capable for these DPUs, the msm.vrr_enabled gate is local)
 
 ---
+ .../drm/msm/disp/dpu1/catalog/dpu_9_2_x1e80100.h   |    4 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c           |    3 +
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c        |   14 ++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h   |    2 +
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c   |   15 ++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h     |    6 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c        |   50 ++++++++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h        |   13 +++++
+ drivers/gpu/drm/msm/dp/dp_ctrl.c                   |    4 ++
+ drivers/gpu/drm/msm/dp/dp_display.c                |   11 ++++
+ drivers/gpu/drm/msm/dp/dp_drm.c                    |    3 +
+ drivers/gpu/drm/msm/msm_drv.c                      |    4 ++
+ drivers/gpu/drm/msm/msm_drv.h                      |    1
+ 13 files changed, 130 insertions(+)
+
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_2_x1e80100.h b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_2_x1e80100.h
-index 7b3febf..6aeb398 100644
+index 7b3febf87..6aeb39812 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_2_x1e80100.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/catalog/dpu_9_2_x1e80100.h
 @@ -312,6 +312,7 @@ static const struct dpu_intf_cfg x1e80100_intf[] = {
@@ -65,7 +86,7 @@ index 7b3febf..6aeb398 100644
  		.name = "intf_7", .id = INTF_7,
  		.base = 0x3b000, .len = 0x280,
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
-index 42d0a52..897ddf8 100644
+index 42d0a529b..897ddf8c7 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
 @@ -1516,6 +1516,9 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
@@ -79,7 +100,7 @@ index 42d0a52..897ddf8 100644
  }
  
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-index 1f20695..85583d2 100644
+index 0a6be69a3..f4534fc04 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 @@ -1267,6 +1267,20 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
@@ -104,7 +125,7 @@ index 1f20695..85583d2 100644
  			phys->ops.atomic_mode_set(phys, crtc_state, conn_state);
  	}
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
-index 61b22d9..2aa5958 100644
+index 61b22d949..2aa595841 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
 @@ -198,6 +198,8 @@ struct dpu_encoder_phys {
@@ -117,7 +138,7 @@ index 61b22d9..2aa5958 100644
  
  static inline int dpu_encoder_phys_inc_pending(struct dpu_encoder_phys *phys)
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
-index ba810f2..ba3a766 100644
+index 2ac517db5..52fafbc01 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
 @@ -316,6 +316,18 @@ static void dpu_encoder_phys_vid_setup_timing_engine(
@@ -150,7 +171,7 @@ index ba810f2..ba3a766 100644
  
  static void dpu_encoder_phys_vid_irq_enable(struct dpu_encoder_phys *phys_enc)
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
-index f45faf8..4a30437 100644
+index f45faf873..4a3043710 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.h
 @@ -150,6 +150,11 @@ enum {
@@ -174,7 +195,7 @@ index f45faf8..4a30437 100644
  
  /**
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
-index ac82b69..2c65035 100644
+index ac82b69ae..2c65035fc 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
 @@ -77,6 +77,9 @@
@@ -248,7 +269,7 @@ index ac82b69..2c65035 100644
  	return c;
  }
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
-index badd263..734e8fc 100644
+index badd26305..734e8fc7c 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
 @@ -38,6 +38,11 @@ struct dpu_hw_intf_timing_params {
@@ -279,7 +300,7 @@ index badd263..734e8fc 100644
  
  struct dpu_hw_intf {
 diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
-index 9024abd..d042ca6 100644
+index fd4f75384..a83ff0be6 100644
 --- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
 +++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
 @@ -21,6 +21,7 @@
@@ -290,7 +311,7 @@ index 9024abd..d042ca6 100644
  #include "dp_reg.h"
  #include "dp_ctrl.h"
  #include "dp_link.h"
-@@ -1639,6 +1640,9 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+@@ -1672,6 +1673,9 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
  	if (drm_dp_max_downspread(dpcd))
  		encoding[0] |= DP_SPREAD_AMP_0_5;
  
@@ -300,11 +321,33 @@ index 9024abd..d042ca6 100644
  	/* config DOWNSPREAD_CTRL and MAIN_LINK_CHANNEL_CODING_SET */
  	drm_dp_dpcd_write(ctrl->aux, DP_DOWNSPREAD_CTRL, encoding, 2);
  
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 4dcbd9b99..49368ce9d 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -290,6 +290,17 @@ static int msm_dp_display_process_hpd_high(struct msm_dp_display_private *dp)
+ 			return -ETIMEDOUT;
+ 	}
+ 
++	if (connector->vrr_capable_property) {
++		const struct drm_monitor_range_info *range =
++			&connector->display_info.monitor_range;
++		bool capable = range->min_vfreq && range->max_vfreq &&
++			range->min_vfreq < range->max_vfreq &&
++			(dp->panel->dpcd[DP_DOWN_STREAM_PORT_COUNT] &
++			 DP_MSA_TIMING_PAR_IGNORED);
++
++		drm_connector_set_vrr_capable_property(connector, capable);
++	}
++
+ 	msm_dp_link_process_request(dp->link);
+ 
+ 	if (!dp->msm_dp_display.is_edp)
 diff --git a/drivers/gpu/drm/msm/dp/dp_drm.c b/drivers/gpu/drm/msm/dp/dp_drm.c
-index b659d22..cde2119 100644
+index c1e4147bf..1aad7e0ff 100644
 --- a/drivers/gpu/drm/msm/dp/dp_drm.c
 +++ b/drivers/gpu/drm/msm/dp/dp_drm.c
-@@ -325,5 +325,8 @@ struct drm_connector *msm_dp_drm_connector_init(struct msm_dp *msm_dp_display,
+@@ -371,5 +371,8 @@ struct drm_connector *msm_dp_drm_connector_init(struct msm_dp *msm_dp_display,
  	if (!msm_dp_display->is_edp)
  		drm_connector_attach_dp_subconnector_property(connector);
  
@@ -313,30 +356,8 @@ index b659d22..cde2119 100644
 +
  	return connector;
  }
-diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
-index 5b4954e..999900b 100644
---- a/drivers/gpu/drm/msm/dp/dp_panel.c
-+++ b/drivers/gpu/drm/msm/dp/dp_panel.c
-@@ -289,6 +289,17 @@ int msm_dp_panel_read_sink_caps(struct msm_dp_panel *msm_dp_panel,
- 		}
- 	}
- 
-+	if (connector->vrr_capable_property) {
-+		const struct drm_monitor_range_info *range =
-+			&connector->display_info.monitor_range;
-+		bool capable = range->min_vfreq && range->max_vfreq &&
-+			range->min_vfreq < range->max_vfreq &&
-+			(msm_dp_panel->dpcd[DP_DOWN_STREAM_PORT_COUNT] &
-+			 DP_MSA_TIMING_PAR_IGNORED);
-+
-+		drm_connector_set_vrr_capable_property(connector, capable);
-+	}
-+
- end:
- 	return rc;
- }
 diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
-index fa46ab3..86fc9b2 100644
+index f3d2eaa04..cf9e5850b 100644
 --- a/drivers/gpu/drm/msm/msm_drv.c
 +++ b/drivers/gpu/drm/msm/msm_drv.c
 @@ -50,6 +50,10 @@ bool dumpstate;
@@ -351,7 +372,7 @@ index fa46ab3..86fc9b2 100644
  MODULE_PARM_DESC(modeset, "Use kernel modesetting [KMS] (1=on (default), 0=disable)");
  module_param(modeset, bool, 0600);
 diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
-index 3d5679b..d60d174 100644
+index eb4bbae85..265d4a341 100644
 --- a/drivers/gpu/drm/msm/msm_drv.h
 +++ b/drivers/gpu/drm/msm/msm_drv.h
 @@ -34,6 +34,7 @@
