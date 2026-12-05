@@ -81,8 +81,14 @@ run_case "stock kernel, marker, DeviceTree= owned by another package: PASS then 
 run_case "stock kernel, marker, romulus13 in DeviceTreeAuto= unowned: PASS then WARN" \
   7.3.6-omarchy "$tmp/marker" "DeviceTreeAuto=/boot/x1e80100-microsoft-romulus13.dtb
 " "PASS WARN"
-run_case "stock kernel without the marker fails" \
+run_case "kernel trial: linux-omarchy without the marker, linux-sl7 installed: WARN" \
+  7.3.6-omarchy "$tmp/absent" "" "WARN"
+mv "$tmp/modules/7.2.15-sl7" "$tmp/sl7-away"
+run_case "stock kernel without the marker and without linux-sl7 fails" \
   7.3.6-omarchy "$tmp/absent" "" "FAIL"
+mv "$tmp/sl7-away" "$tmp/modules/7.2.15-sl7"
+run_case "unknown kernel without the marker fails" \
+  7.3.6-other "$tmp/absent" "" "FAIL"
 
 # ---- ir-gate block: warn-only mirror of the sl7-ir-bridge emitter gate ----
 sed -n '/^# BEGIN ir-gate$/,/^# END ir-gate$/p' "$doctor" >"$tmp/gate.sh"
@@ -321,6 +327,103 @@ dtbs_case "uki-dtbs: romulus13 only outside the block: FAIL" "$u/sl7mods" \
 dtbs_case "uki-dtbs: no linux-sl7, block lists romulus13: PASS" "$u/nomods" \
   "$(uki_block_of "" "$u/boot/linux-omarchy/qcom/$r13")" "PASS"
 dtbs_case "uki-dtbs: no linux-sl7, no block: FAIL" "$u/nomods" "" "FAIL"
+
+# ---- kernel-trial block: each UKI carries its own kernel's romulus13 ----
+sed -n '/^# BEGIN kernel-trial$/,/^# END kernel-trial$/p' "$doctor" >"$tmp/trial.sh"
+if [[ ! -s $tmp/trial.sh ]]; then
+  echo "FAIL: kernel-trial block not found in sl7-doctor" >&2
+  exit 1
+fi
+k=$tmp/k
+mkdir -p "$k/mods/7.3.7-33-sl7-ARCH" "$k/mods/7.3.6-29-omarchy" "$k/boot/EFI/Linux" "$k/sl7" "$k/om" \
+  "$k/etc" "$k/dt/soc@0/spi@a" "$k/dt/soc@0/spi@b"
+echo linux-sl7 >"$k/mods/7.3.7-33-sl7-ARCH/pkgbase"
+echo linux-omarchy >"$k/mods/7.3.6-29-omarchy/pkgbase"
+echo sl7-tree >"$k/sl7/$r13"
+echo omarchy-tree >"$k/om/$r13"
+# mkpe <out> <name=file>...: a minimal PE image with one section per argument.
+mkpe() {
+  python3 - "$@" <<'PY'
+import struct
+import sys
+
+out, specs = sys.argv[1], sys.argv[2:]
+secs = []
+for spec in specs:
+    name, path = spec.split("=", 1)
+    with open(path, "rb") as f:
+        secs.append((name.encode(), f.read()))
+pe = 0x40
+table = pe + 24
+data_at = table + 40 * len(secs)
+head = bytearray(b"MZ" + b"\0" * (pe - 2))
+struct.pack_into("<I", head, 0x3C, pe)
+head += b"PE\0\0" + struct.pack("<HHIIIHH", 0xAA64, len(secs), 0, 0, 0, 0, 0)
+body = b""
+for name, blob in secs:
+    raw = blob + b"\0" * (-len(blob) % 512)
+    head += struct.pack("<8sIIIIIIHHI", name, len(blob), 0, len(raw), data_at + len(body), 0, 0, 0, 0, 0)
+    body += raw
+with open(out, "wb") as f:
+    f.write(bytes(head) + body)
+PY
+}
+mkpe "$k/boot/EFI/Linux/mid_linux-sl7.efi" ".dtb=$k/sl7/$r13" ".dtbauto=$k/sl7/$r13"
+printf 'DeviceTreeAuto=%s %s\n' "$k/om/$r13" "$k/om/x1e80100-microsoft-romulus15.dtb" >"$k/etc/om.conf"
+# trial_case <name> <running kernel> <want>
+trial_case() {
+  local name=$1 want=$3 got
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    warn() { echo "WARN"; }
+    kernel=$2
+    export OMARCHY_SL7_MODULES_DIR=$k/mods OMARCHY_SL7_BOOT_ROOT=$k/boot \
+      OMARCHY_SL7_BOOT_DTB_DIR=$k/sl7 OMARCHY_SL7_OMARCHY_DTB_DIR=$k/om \
+      OMARCHY_SL7_OMARCHY_UKI_CONFIG=$k/etc/om.conf OMARCHY_SL7_PROC_CMDLINE=$k/cmdline \
+      OMARCHY_SL7_DT_BASE=$k/dt
+    # shellcheck disable=SC1091
+    source "$tmp/trial.sh"
+  )
+  got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
+  if [[ $got == "$want" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/om/$r13" ".dtbauto=$k/sl7/$r13" ".dtbauto=$k/om/$r13"
+trial_case "kernel-trial: on linux-sl7, both UKIs carry their own trees, the copy lists linux-omarchy's" \
+  7.3.7-33-sl7-ARCH "INFO PASS PASS PASS"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtbauto=$k/om/$r13"
+trial_case "kernel-trial: a UKI with the tree only in .dtbauto passes" 7.3.7-33-sl7-ARCH "INFO PASS PASS PASS"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/sl7/$r13" ".dtbauto=$k/sl7/$r13"
+trial_case "kernel-trial: linux-omarchy UKI with linux-sl7's tree warns" 7.3.7-33-sl7-ARCH "INFO PASS WARN PASS"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/sl7/$r13" ".dtbauto=$k/om/$r13"
+trial_case "kernel-trial: a .dtb that is not linux-omarchy's warns" 7.3.7-33-sl7-ARCH "INFO PASS WARN PASS"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/om/$r13" ".dtbauto=$k/om/$r13"
+mv "$k/etc/om.conf" "$k/etc/om.away"
+trial_case "kernel-trial: the linux-omarchy copy of uki.conf missing warns" 7.3.7-33-sl7-ARCH "INFO PASS PASS WARN"
+mv "$k/etc/om.away" "$k/etc/om.conf"
+echo "root=/dev/x iommu.passthrough=0 quiet" >"$k/cmdline"
+printf 'qcom,geni-qspi\0' >"$k/dt/soc@0/spi@a/compatible"
+trial_case "kernel-trial: on linux-omarchy with iommu.passthrough=0 and its own QSPI binding" \
+  7.3.6-29-omarchy "INFO PASS PASS PASS PASS PASS"
+echo "root=/dev/x quiet" >"$k/cmdline"
+printf 'qcom,geni-spi-qspi\0' >"$k/dt/soc@0/spi@b/compatible"
+trial_case "kernel-trial: linux-omarchy without iommu.passthrough=0 on linux-sl7's tree warns twice" \
+  7.3.6-29-omarchy "INFO PASS PASS PASS WARN WARN"
+rm -f "$k/dt/soc@0/spi@a/compatible" "$k/dt/soc@0/spi@b/compatible"
+rm -f "$k/boot/EFI/Linux/mid_linux-omarchy.efi"
+trial_case "kernel-trial: no linux-omarchy UKI warns, no QSPI node is INFO" \
+  7.3.6-29-omarchy "INFO PASS WARN PASS WARN INFO"
+mv "$k/boot" "$k/boot.away"
+trial_case "kernel-trial: an ESP this user cannot read is INFO, not WARN" \
+  7.3.7-33-sl7-ARCH "INFO INFO INFO PASS"
+mv "$k/boot.away" "$k/boot"
+rm -rf "$k/mods/7.3.6-29-omarchy"
+trial_case "kernel-trial: without linux-omarchy the block is silent" 7.3.7-33-sl7-ARCH ""
 
 # ---- hibernation block: INFO, plus WARN when configured on linux-sl7 ----
 sed -n '/^# BEGIN hibernation$/,/^# END hibernation$/p' "$doctor" >"$tmp/hib.sh"
