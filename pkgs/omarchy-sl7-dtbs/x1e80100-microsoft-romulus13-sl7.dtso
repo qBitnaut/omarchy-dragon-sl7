@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Surface Laptop 7 13.8 inch (romulus13): the cameras on Omarchy's own kernel.
+ *
+ * An overlay for linux-omarchy-dtbs' x1e80100-microsoft-romulus13.dtb. It is
+ * applied with fdtoverlay before every boot image build (update-uki-dtbs of
+ * omarchy-surface-sl7), so it follows Omarchy's tree as that package updates,
+ * and nothing else of the tree is ours. It adds:
+ *
+ *  - the IR camera, an ST VD55G0 (ACPI CAMI, SMO55F0 / MSHW0472) on CCI0
+ *    master 0 at 0x10, one data lane on CSIPHY0, bound by the vd55g0 driver
+ *    of Omarchy's kernel. Same wiring as linux-sl7 patch 0044: reset on
+ *    gpio109, MCLK0 (gpio96) at 19.2 MHz, rails LDO2_M 1.2 V, LDO4_M 1.8 V
+ *    and LDO6_M 1.8 V, all pinned;
+ *  - st,leds = <1>: the IR emitter is lit by the sensor's GPIO 1 strobe
+ *    (Windows writes 0x0468 = 0x02), with no flash driver in between.
+ *    linux-omarchy's vd55g0 (Omarchy patch 3006, from 7.3.6-29) holds the
+ *    strobe to Windows' timing while it is on: manual exposure of at most
+ *    100 lines, a frame of at least 1750. The PM8550 flash stays disabled;
+ *  - the camera indicator as the IR camera's "privacy" LED too (linux-sl7
+ *    patch 0102), so a face scan is visible;
+ *  - the front camera's own 12 MHz oscillator with the 250 MHz link (linux-sl7
+ *    patch 0100, Omarchy patch 3005 in the driver): 30 fps instead of 18.8;
+ *  - the root property omarchy-sl7,dtbs-version, so sl7-doctor can tell the
+ *    tree from Omarchy's own.
+ *
+ * Every sensor CAMSS lists must bind before it creates any camera, so if the
+ * vd55g0 driver cannot bind the IR sensor the front camera is gone too.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/qcom,x1e80100-camcc.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+
+&{/} {
+	omarchy-sl7,dtbs-version = "@SL7_DTBS_VERSION@";
+
+	/*
+	 * The front camera module has its own 12 MHz oscillator: the Windows
+	 * resources for MSHW0470 list no MCLK, and CAMCC cannot make 12 MHz.
+	 */
+	ov02c10_xvclk: clock-12000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12000000>;
+	};
+};
+
+/*
+ * The camera indicator, already the front camera's privacy LED. The label
+ * lets the IR camera reference the same node: fdtoverlay keeps the node's
+ * phandle and points this reference at it.
+ */
+&{/leds} {
+	sl7_camera_privacy_led: led-camera-indicator {
+	};
+};
+
+/*
+ * IR camera rails (PM8010, ACPI CAMI), as the Windows module resources vote
+ * them. Every rail is pinned (min = max): ST's binding text says 2.8 V for
+ * VANA, but Windows uses 1.8 V on this module, so LDO6_M must never be raised.
+ */
+&{/soc@0/rsc@17500000/regulators-8} {
+	vreg_l2m_1p2: ldo2 {
+		regulator-name = "vreg_l2m_1p2";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+	};
+
+	vreg_l4m_1p8: ldo4 {
+		regulator-name = "vreg_l4m_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+	};
+
+	vreg_l6m_1p8: ldo6 {
+		regulator-name = "vreg_l6m_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+	};
+};
+
+&tlmm {
+	/* gpio109's alternate function is cci_timer0: keep it a GPIO */
+	cam_ir_reset_n: cam-ir-reset-n-state {
+		pins = "gpio109";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_ir_mclk0: cam-ir-mclk0-state {
+		pins = "gpio96";
+		function = "cam_mclk";
+		drive-strength = <16>;
+		bias-disable;
+	};
+};
+
+&cci0 {
+	status = "okay";
+};
+
+&cci0_i2c0 {
+	/* The Windows module description asks for FAST mode (400 kHz) */
+	clock-frequency = <400000>;
+
+	camera@10 {
+		compatible = "st,vd55g0";
+		reg = <0x10>;
+
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_ir_reset_n>, <&cam_ir_mclk0>;
+		pinctrl-names = "default";
+
+		/* No SL7 resource describes the master clock: MCLK0 at 19.2 MHz */
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		VCORE-supply = <&vreg_l2m_1p2>;
+		VDDIO-supply = <&vreg_l4m_1p8>;
+		VANA-supply = <&vreg_l6m_1p8>;
+
+		orientation = <0>; /* front facing */
+
+		leds = <&sl7_camera_privacy_led>;
+		led-names = "privacy";
+
+		/*
+		 * Sensor GPIO 1 strobes the IR emitter, directly. The driver
+		 * limits exposure and frame length while led_mode is on.
+		 */
+		st,leds = <1>;
+
+		port {
+			vd55g0_ep: endpoint {
+				data-lanes = <1>;
+				/* The vd55g0 driver always runs its link at 402 MHz */
+				link-frequencies = /bits/ 64 <402000000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
+&camss {
+	ports {
+		/* port@0 is CSIPHY0: the IR camera, on one data lane */
+		port@0 {
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0>;
+				remote-endpoint = <&vd55g0_ep>;
+			};
+		};
+	};
+};
+
+&{/soc@0/cci@ac16000/i2c-bus@1/camera@36} {
+	clocks = <&ov02c10_xvclk>;
+	assigned-clocks = <&ov02c10_xvclk>;
+	assigned-clock-rates = <12000000>;
+};
+
+&ov02c10_ep {
+	link-frequencies = /bits/ 64 <250000000>;
+};
