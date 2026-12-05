@@ -198,6 +198,24 @@ GATE_SRC=
 gate_case "ir gate: vd55g0 without a srcversion: WARN" 7.3.6-29-omarchy OZSI "" "WARN"
 gate_case "ir gate: overlay tree, nothing bound, no sensor: WARN" 7.3.6-29-omarchy OI "" "WARN"
 gate_case "ir gate: the DKMS revision does not make vd55g0 trusted" 7.3.6-29-omarchy OZSI 1 "WARN"
+# Stock trees have no marker and no IR node: nothing on stderr (a missing
+# file read once printed "No such file or directory").
+gate_err=$(
+  pass() { :; }
+  fail() { :; }
+  warn() { :; }
+  kernel=7.3.6-29-omarchy
+  export OMARCHY_SL7_MODULES_DIR=$tmp/modules OMARCHY_SL7_SYSFS=$tmp/nosys OMARCHY_SL7_V4L_SYSFS=$tmp/nov4l \
+    OMARCHY_SL7_DT_MARKER=$tmp/absent OMARCHY_SL7_DT_BASE=$tmp/nodt SL7_IR_BRIDGE_BIN=$tmp/absent
+  # shellcheck disable=SC1091
+  source "$tmp/gate.sh" 2>&1 >/dev/null
+)
+if [[ -z $gate_err ]]; then
+  echo "ok   ir gate: no marker, no IR node: nothing on stderr"
+else
+  echo "FAIL ir gate: stderr with no marker: $gate_err" >&2
+  failures=$((failures + 1))
+fi
 # The doctor's list of reviewed vd55g0 sources is the bridge's.
 bridge_h=$here/../../sl7-ir-bridge/ir_trust.h
 if [[ -f $bridge_h ]]; then

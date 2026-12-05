@@ -64,7 +64,7 @@ if grep -qx linux-sl7 "$modules_root/$kernel/pkgbase" 2>/dev/null; then
     warn "linux-sl7 is marked as installed as a dependency; keep it from being cleaned up: sudo pacman -D --asexplicit linux-sl7"
   fi
 elif [[ -r $dt_marker ]]; then
-  pass "device tree carries the omarchy-sl7-dtbs marker ($(tr -d '\0' <"$dt_marker" 2>/dev/null)) on kernel $kernel"
+  pass "device tree carries the omarchy-sl7-dtbs marker ($(tr -d '\0' 2>/dev/null <"$dt_marker")) on kernel $kernel"
   if command -v "$pacman_bin" >/dev/null 2>&1; then
     dt_config=$uki_config
     if [[ -f $dt_om_config ]] && grep -lx linux-sl7 "$modules_root"/*/pkgbase >/dev/null 2>&1; then
@@ -578,7 +578,7 @@ else
   if [[ -z $addr_if ]]; then
     warn "no ath12k Wi-Fi interface; Wi-Fi address not checked"
   elif [[ -n $addr_wifi ]]; then
-    addr_live=$(tr '[:lower:]' '[:upper:]' <"$addr_net/$addr_if/address" 2>/dev/null)
+    addr_live=$(tr '[:lower:]' '[:upper:]' 2>/dev/null <"$addr_net/$addr_if/address")
     if [[ $addr_live == "$addr_wifi" ]]; then
       pass "Wi-Fi $addr_if uses its factory address $addr_wifi"
     elif "$addr_journalctl" -b -t surface-wifi-address --no-pager -o cat 2>/dev/null |
@@ -959,7 +959,7 @@ hib_swaps=${OMARCHY_SL7_PROC_SWAPS:-/proc/swaps}
 hib_cmdline=${OMARCHY_SL7_PROC_CMDLINE:-/proc/cmdline}
 hib_systemctl=${OMARCHY_SL7_SYSTEMCTL:-systemctl}
 hib_swap=$(awk 'NR > 1 && $2 == "file" { printf "%s %.1fG", $1, $3 / 1048576; exit }' "$hib_swaps" 2>/dev/null)
-hib_resume=$(tr ' ' '\n' <"$hib_cmdline" 2>/dev/null | grep -E '^resume(_offset)?=' | tr '\n' ' ' | sed 's/ $//')
+hib_resume=$(tr ' ' '\n' 2>/dev/null <"$hib_cmdline" | grep -E '^resume(_offset)?=' | tr '\n' ' ' | sed 's/ $//')
 hib_unit=$("$hib_systemctl" is-enabled omarchy-qualcomm-hibernate.service 2>/dev/null)
 if [[ -n $hib_swap && $hib_resume == *resume=* && $hib_unit == enabled ]]; then
   printf 'INFO  hibernation: configured (swap file %s; %s; omarchy-qualcomm-hibernate.service enabled)\n' "$hib_swap" "$hib_resume"
@@ -1043,7 +1043,7 @@ if grep -qx linux-sl7 "$ig_modules/$kernel/pkgbase" 2>/dev/null; then
   printf 'INFO  IR emitter gate: linux-sl7 (%s), the bridge does not check the vd55g driver; not checked here either\n' "$kernel"
 else
   ig_variant=0
-  [[ $(tr -d '\0' <"$ig_marker" 2>/dev/null) == *+camera-dkms ]] && ig_variant=1
+  [[ $(tr -d '\0' 2>/dev/null <"$ig_marker") == *+camera-dkms ]] && ig_variant=1
   # The running tree describes the IR sensor for linux-omarchy's vd55g0
   # (omarchy-sl7-dtbs' overlay).
   ig_overlay=0

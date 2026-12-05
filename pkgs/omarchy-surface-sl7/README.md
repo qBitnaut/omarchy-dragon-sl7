@@ -223,7 +223,10 @@ With it, on `linux-omarchy`: the IR camera binds to Omarchy's `vd55g0` and `sl7-
 (0.1.0-13 or later) streams it, trusting that driver only at a source it was reviewed
 against (`/sys/module/vd55g0/srcversion`, see its README); the front camera runs at
 30 fps. `linux-omarchy-v4l2loopback` provides the loopback module the bridge feeds (without
-it `systemd-modules-load.service` fails on that kernel, and there is no face unlock).
+it `sl7-doctor` warns that there is no `v4l2loopback` module for the kernel, and there is no
+face unlock). Omarchy's migration 1795818722 installs it only on a machine whose only kernel
+is `linux-omarchy`, so during the trial install it by hand; after the cut-over the migration
+would, and it also moves a `v4l2loopback-dkms` install to it.
 `omarchy-sl7-camera-dkms` is the older route to the same camera (a DKMS `vd55g` and its own
 trees); it blacklists `vd55g0`, so the two packages conflict.
 
@@ -276,7 +279,7 @@ front camera at about 19 fps.
    uname -r                                  # 7.3.6-29-omarchy
    sudo sl7-doctor > ~/trial-2-doctor.txt    # kernel trial: PASS for iommu and qcom,geni-qspi
    journalctl -b -p err > ~/trial-2-errors.txt
-   systemctl --failed > ~/trial-2-failed.txt # systemd-modules-load is expected (v4l2loopback)
+   systemctl --failed > ~/trial-2-failed.txt # none expected (2026-12-05 trial)
    ```
 
    Then by hand: touchpad (click, two-finger scroll, drag a selection in a terminal),
@@ -323,7 +326,7 @@ front camera at about 19 fps.
    cat /sys/module/vd55g0/srcversion         # D8D774DA3503A5F69364596
    sudo sl7-doctor > ~/cam-2-doctor.txt; grep -E 'IR|vd55g|kernel trial' ~/cam-2-doctor.txt
    journalctl -k -b -g 'vd55g0|cci|camss' > ~/cam-2-kernel.txt
-   systemctl --failed > ~/cam-2-failed.txt   # systemd-modules-load no longer fails
+   modinfo -n v4l2loopback                   # .../extramodules/v4l2loopback.ko*
    ```
 
    Then: `sudo -k; sudo true` unlocks with the face; `journalctl -b -u sl7-ir-bridge -g
