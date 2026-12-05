@@ -1,18 +1,24 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * The bound-driver gate for the IR emitter (omarchy-sl7-camera-dkms contract).
+ * The bound-driver gate for the IR emitter.
  *
  * The bridge asks the sensor driver to light the emitter, and the driver holds
- * the strobe to Windows' timing. That holds only for the safety-revised vd55g
- * of omarchy-sl7-camera-dkms (and for linux-sl7's own driver, which the caller
- * recognises separately). Any other driver that answers to the sensor node
- * (stock vd55g0/vd55g1, an older build, a future upstream vd55g) is not
- * trusted: it may take led_mode with no timing caps behind it.
+ * the strobe to Windows' timing. That holds only for drivers known to do so:
+ * the safety-revised vd55g of omarchy-sl7-camera-dkms, linux-omarchy's own
+ * vd55g0 at a reviewed source (Omarchy patch 3006), and linux-sl7's own driver,
+ * which the caller recognises separately. Any other driver that answers to the
+ * sensor node (vd55g1, a vd55g0 of another source, an older build, a future
+ * upstream vd55g) is not trusted: it may take led_mode with no timing caps
+ * behind it.
  *
- * Chain, all through sysfs and all of it required:
+ * Chains, all through sysfs, one of them required in full:
  *   <sysroot>/dev/char/<major>:<minor>/device/driver  -> .../bus/i2c/drivers/vd55g
  *   <that>/module                                     -> .../module/vd55g
  *   <that>/parameters/omarchy_sl7_ir_safety           -> integer >= 1
+ * or
+ *   <sysroot>/dev/char/<major>:<minor>/device/driver  -> .../bus/i2c/drivers/vd55g0
+ *   <that>/module                                     -> .../module/vd55g0
+ *   <that>/srcversion                                 -> in IR_VD55G0_TRUSTED_SRCVERSIONS
  * The sensor subdev's parent is the i2c client, so "device" is the client.
  */
 #define _GNU_SOURCE
@@ -143,7 +149,77 @@ static int read_rev(const char *path, long *rev)
 	return 0;
 }
 
-int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len)
+int ir_vd55g0_srcversion_trusted(const char *srcversion)
+{
+	const char *p = IR_VD55G0_TRUSTED_SRCVERSIONS;
+	size_t n;
+
+	if (!srcversion || !*srcversion)
+		return 0;
+	n = strlen(srcversion);
+	while (*p) {
+		size_t len = strcspn(p, " ");
+
+		if (len == n && !strncmp(p, srcversion, n))
+			return 1;
+		p += len;
+		p += strspn(p, " ");
+	}
+	return 0;
+}
+
+/* The module's srcversion: one line of upper case hex digits, as the kernel
+ * writes it. */
+static int read_srcversion(const char *path, char *out, size_t len)
+{
+	char buf[64];
+	FILE *f = fopen(path, "re");
+	size_t n, i;
+
+	if (!f)
+		return -errno;
+	n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	if (n >= 2 && buf[n - 1] == '\n')
+		buf[--n] = '\0';
+	if (n == 0 || n >= len)
+		return -EINVAL;
+	for (i = 0; i < n; i++) {
+		if (!((buf[i] >= '0' && buf[i] <= '9') || (buf[i] >= 'A' && buf[i] <= 'F')))
+			return -EINVAL;
+	}
+	memcpy(out, buf, n + 1);
+	return 0;
+}
+
+/* <drv>: the resolved driver directory, an i2c driver called vd55g0. */
+static int vd55g0_check(const char *drv, char *why, size_t why_len, char *how, size_t how_len)
+{
+	char path[PATH_MAX], mod[PATH_MAX], src[40];
+	int rc;
+
+	if (snprintf(path, sizeof(path), "%s/module", drv) >= (int)sizeof(path) || !realpath(path, mod))
+		return DENY(why, why_len, "driver vd55g0 has no module link");
+	if (!has_suffix(mod, "/module/vd55g0"))
+		return DENY(why, why_len, "driver vd55g0 belongs to module \"%s\", not vd55g0", mod);
+	if (snprintf(path, sizeof(path), "%s/srcversion", mod) >= (int)sizeof(path))
+		return DENY(why, why_len, "sysfs path too long");
+	rc = read_srcversion(path, src, sizeof(src));
+	if (rc == -ENOENT)
+		return DENY(why, why_len, "vd55g0 has no srcversion (its source cannot be told)");
+	if (rc < 0)
+		return DENY(why, why_len, "vd55g0 srcversion unreadable or malformed");
+	if (!ir_vd55g0_srcversion_trusted(src))
+		return DENY(why, why_len,
+			    "vd55g0 srcversion %s is not a reviewed source (strobe limits not known to be there)",
+			    src);
+	note(how, how_len, "linux-omarchy's vd55g0, reviewed source (srcversion %s)", src);
+	return 0;
+}
+
+int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len, char *how,
+			   size_t how_len)
 {
 	char path[PATH_MAX], drv[PATH_MAX], mod[PATH_MAX], param[PATH_MAX];
 	long rev = 0;
@@ -154,10 +230,13 @@ int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t wh
 		return DENY(why, why_len, "sysfs path too long");
 	if (!realpath(path, drv))
 		return DENY(why, why_len, "the sensor node has no bound driver (%s)", path);
+	if (has_suffix(drv, "/bus/i2c/drivers/vd55g0"))
+		return vd55g0_check(drv, why, why_len, how, how_len);
 	if (!has_suffix(drv, "/bus/i2c/drivers/vd55g")) {
 		const char *base = strrchr(drv, '/');
 
-		return DENY(why, why_len, "sensor bound to driver \"%s\", not vd55g", base ? base + 1 : drv);
+		return DENY(why, why_len, "sensor bound to driver \"%s\", not vd55g or vd55g0",
+			    base ? base + 1 : drv);
 	}
 	if (snprintf(path, sizeof(path), "%s/module", drv) >= (int)sizeof(path) || !realpath(path, mod))
 		return DENY(why, why_len, "driver vd55g has no module link");
@@ -175,5 +254,6 @@ int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t wh
 		return DENY(why, why_len, "vd55g safety revision %ld is below the required %d", rev,
 			    IR_MIN_SAFETY_REV);
 	}
+	note(how, how_len, "the safety-revised vd55g (revision %ld)", rev);
 	return 0;
 }

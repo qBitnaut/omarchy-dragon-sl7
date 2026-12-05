@@ -24,7 +24,9 @@ picture), and it needs media links and pad formats set first.
 The `v4l2loopback` module (0.15.4, GPL-2.0-or-later) comes from `linux-sl7`
 7.2.8-10 or later, which builds it out of tree against its own tree and installs
 it as `extra/v4l2loopback.ko`. It is not in mainline. Do not install ALARM's
-`v4l2loopback-dkms` next to it.
+`v4l2loopback-dkms` next to it. On Omarchy's own kernel it comes from
+`linux-omarchy-v4l2loopback` (Omarchy's prebuilt module, `extramodules/`), which
+the options above configure the same way.
 
 Point howdy-next at `/dev/v4l/by-id/sl7-ir-camera` (it accepts `/dev/video*`,
 `/dev/v4l/by-id/*` and `/dev/v4l/by-path/*`).
@@ -156,10 +158,11 @@ but all black (a dark scene while the emitter is not working yet).
 ## IR emitter
 
 The IR emitter is lit by the sensor's GPIO 1 strobe alone (emitter plan, stage C): it is high for
-the whole exposure of every frame while the vd55g `led_mode` control is not off. The PMIC flash
+the whole exposure of every frame while the sensor's `led_mode` control is not off. The PMIC flash
 is not in the path, so the only safety control is the strobe duration (the exposure) and how
-often it repeats (the frame length). The kernel (`linux-sl7` 7.2.8-22, patch 0098) holds both to
-what Windows Hello programs whenever `led_mode` is not off, whatever user space asks:
+often it repeats (the frame length). The kernel (`linux-sl7` 7.2.8-22, patch 0098; `linux-omarchy`
+7.3.6-29, Omarchy patch 3006 in its `vd55g0`) holds both to what Windows Hello programs whenever
+`led_mode` is not off, whatever user space asks:
 
 | | Windows | Source |
 |---|---|---|
@@ -194,13 +197,26 @@ at most 10 s per session.
 
 The timing above is held by the driver, so the bridge only lights the emitter behind a driver
 that does. In `session_start()`, before anything is armed or streamed, `ir_emitter_gate()`
-requires (all through sysfs, `ir_trust.c`):
+requires one of two chains, in full (all through sysfs, `ir_trust.c`):
 
-- the sensor subdev node's `device/driver` is the i2c driver `vd55g` (`/sys/bus/i2c/drivers/vd55g`:
-  a stock `vd55g0`/`vd55g1`, or a driver on another bus, fails);
-- that driver's `module` link is the module `vd55g`;
-- `/sys/module/vd55g/parameters/omarchy_sl7_ir_safety` exists, is an integer and is at least 1
-  (the safety revision of `omarchy-sl7-camera-dkms`; a missing, unreadable or malformed file fails).
+- **linux-omarchy's own `vd55g0`, at a reviewed source.** The sensor subdev node's
+  `device/driver` is the i2c driver `vd55g0`, that driver's `module` link is the module `vd55g0`,
+  and `/sys/module/vd55g0/srcversion` is listed in `IR_VD55G0_TRUSTED_SRCVERSIONS`
+  (`ir_trust.h`). The srcversion is the MD4 of the module's own source files, which
+  linux-omarchy exposes (`CONFIG_MODULE_SRCVERSION_ALL=y`): a kernel update that keeps the
+  driver's source keeps it, and any change to the source changes it, so the bridge refuses a
+  `vd55g0` whose strobe limits nobody has read. The list holds
+  `D8D774DA3503A5F69364596`, the `vd55g0` of `linux-omarchy` 7.3.6-29 (Omarchy patches 2167,
+  2168 and 3006: exposure manual and at most 100 lines and a frame of at least 1750 lines while
+  `led_mode` is on, limits written before the strobe at stream start and mid-stream, and given
+  up only once the strobe is known to be off). Adding an entry is a review of the new source
+  against those points, not a version bump.
+- **The safety-revised `vd55g` of `omarchy-sl7-camera-dkms`.** The driver is the i2c driver
+  `vd55g`, its module is `vd55g`, and `/sys/module/vd55g/parameters/omarchy_sl7_ir_safety`
+  exists, is an integer and is at least 1 (a missing, unreadable or malformed file fails).
+
+`vd55g1`, a `vd55g0` or `vd55g` of another module, one without its module link (built in), a
+driver on another bus, or an unbound node fails.
 
 If the check fails the session is refused: `led_mode` is never touched, the journal says
 `IR sensor ...: <reason>; emitter not armed, IR session refused`, and
@@ -240,9 +256,10 @@ fails closed, on every kernel including linux-sl7:
   the gate has already run, so a non-linux-sl7 kernel needs the trusted driver even then.
 
 `make check` runs `test_trust.c`, which builds fixture sysfs and modules trees in a temporary
-directory (trusted, revision 0, malformed or missing parameter, `vd55g0`, wrong module, no
-module link, another bus, unbound, dangling link, and the `pkgbase` cases for linux-sl7,
-including an unreadable `pkgbase` with the release fallback).
+directory (trusted, revision 0, malformed or missing parameter, `vd55g0` at the reviewed and at
+other or malformed srcversions or without one, wrong module, no module link, another bus,
+unbound, dangling link, and the `pkgbase` cases for linux-sl7, including an unreadable `pkgbase`
+with the release fallback).
 
 Laptop validation (linux-sl7 must behave exactly as before). One command at a time; the first
 four only read:
@@ -261,6 +278,12 @@ four only read:
 6. On a non-linux-sl7 kernel whose `vd55g` lacks the revision (an old DKMS build) expect the
    `IR session refused` line and the state file instead of `emitter ON`. The state file clears
    itself on the next session that passes the gate.
+7. On `linux-omarchy` with `omarchy-sl7-dtbs`: step 2 prints a path ending
+   `.../bus/i2c/drivers/vd55g0`, `cat /sys/module/vd55g0/srcversion` prints
+   `D8D774DA3503A5F69364596`, and the journal shows `emitter gate: sensor bound to
+   linux-omarchy's vd55g0, reviewed source` and then `emitter ON`. The kernel logs
+   `IR strobe limited to 100 exposure lines in N` at stream start, N (the frame length) at
+   least 1750.
 
 ## System sleep
 

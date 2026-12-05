@@ -82,7 +82,7 @@
  * VIDIOC_S_FMT): it may be feeding the consumers its own frames. Written with
  * the holders; read by sl7-doctor and omarchy-sl7-faceunlock. */
 #define FOREIGN_STATE_FILE "/run/sl7-ir-bridge/foreign-writer"
-/* The sensor's bound driver is not the safety-revised vd55g (and the kernel is
+/* The sensor's bound driver is not one the gate trusts (and the kernel is
  * not linux-sl7): sessions are refused, the emitter is never armed. Holds the
  * reason; read by sl7-doctor. Removed when a session passes the gate. */
 #define UNTRUSTED_STATE_FILE "/run/sl7-ir-bridge/untrusted-driver"
@@ -330,7 +330,7 @@ static int session_start(struct bridge *b)
 	if (rc < 0)
 		return rc;
 	/* Gate first, before anything is armed or streamed: the sensor must be
-	 * bound to the safety-revised vd55g (not checked on linux-sl7). A refused
+	 * bound to a driver the gate trusts (not checked on linux-sl7). A refused
 	 * session never touches led_mode. */
 	rc = ir_emitter_gate(&b->cam, why, sizeof(why));
 	if (rc < 0) {

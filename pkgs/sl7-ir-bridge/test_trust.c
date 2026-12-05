@@ -134,22 +134,145 @@ static void module(const char *bus, const char *drv, const char *mod, const char
 	ln(t, d);
 }
 
+/* srcversion <mod> <content>: module/<mod>/srcversion. */
+static void srcversion(const char *mod, const char *content)
+{
+	char f[PATH_MAX];
+
+	snprintf(f, sizeof(f), "module/%s", mod);
+	mk(f);
+	snprintf(f, sizeof(f), "module/%s/srcversion", mod);
+	put(f, content);
+}
+
 static int check_fixture(void)
 {
 	char why[200];
 
-	return ir_sensor_driver_check(root, RDEV, why, sizeof(why));
+	return ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0);
+}
+
+/* linux-omarchy's vd55g0: trusted only at a reviewed srcversion. */
+static void test_vd55g0(void)
+{
+	char why[200], how[200];
+
+	/* the reviewed 7.3.6-29 source: trusted, with or without the newline */
+	CHECK(ir_vd55g0_srcversion_trusted("D8D774DA3503A5F69364596") == 1);
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0", NULL);
+	srcversion("vd55g0", "D8D774DA3503A5F69364596\n");
+	how[0] = '\0';
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), how, sizeof(how)) == 0);
+	CHECK(strstr(how, "vd55g0") && strstr(how, "D8D774DA3503A5F69364596"));
+	CHECK(ir_sensor_driver_check(root, RDEV, NULL, 0, NULL, 0) == 0);
+	drop();
+
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0", NULL);
+	srcversion("vd55g0", "D8D774DA3503A5F69364596");
+	CHECK(check_fixture() == 0);
+	drop();
+
+	/* another source, a prefix or an extension of the reviewed one, lower
+	 * case, junk, empty, two lines: not trusted */
+	static const char *const bad[] = {
+		"0123456789ABCDEF0123456\n", "D8D774DA3503A5F6936459\n", "D8D774DA3503A5F693645960\n",
+		"d8d774da3503a5f69364596\n", "D8D774DA3503A5F69364596 \n", " D8D774DA3503A5F69364596\n",
+		"D8D774DA3503A5F69364596\n\n", "D8D774DA3503A5F69364596\nX\n", "", "\n",
+		"D8D774DA3503A5F69364596 D8D774DA3503A5F69364596\n",
+	};
+
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		fresh();
+		node("i2c", "vd55g0");
+		module("i2c", "vd55g0", "vd55g0", NULL);
+		srcversion("vd55g0", bad[i]);
+		CHECK(check_fixture() == -EPERM);
+		drop();
+	}
+	CHECK(ir_vd55g0_srcversion_trusted("") == 0);
+	CHECK(ir_vd55g0_srcversion_trusted(NULL) == 0);
+	CHECK(ir_vd55g0_srcversion_trusted("D8D774DA3503A5F") == 0);
+
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0", NULL);
+	srcversion("vd55g0", "0123456789ABCDEF0123456\n");
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0) == -EPERM);
+	CHECK(strstr(why, "not a reviewed source") != NULL);
+	drop();
+
+	/* no srcversion file */
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0", NULL);
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0) == -EPERM);
+	CHECK(strstr(why, "no srcversion") != NULL);
+	drop();
+
+	/* driver vd55g0 of another module, even one with the reviewed srcversion */
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0_other", NULL);
+	srcversion("vd55g0_other", "D8D774DA3503A5F69364596\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
+
+	/* driver vd55g0 without a module link (built in), module dir present */
+	fresh();
+	node("i2c", "vd55g0");
+	srcversion("vd55g0", "D8D774DA3503A5F69364596\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
+
+	/* a driver called vd55g0 on another bus */
+	fresh();
+	node("platform", "vd55g0");
+	module("platform", "vd55g0", "vd55g0", NULL);
+	srcversion("vd55g0", "D8D774DA3503A5F69364596\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
+
+	/* the safety parameter of the DKMS vd55g does not make vd55g0 trusted,
+	 * and the reviewed srcversion does not make vd55g1 or vd55g trusted */
+	fresh();
+	node("i2c", "vd55g0");
+	module("i2c", "vd55g0", "vd55g0", "1\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
+
+	fresh();
+	node("i2c", "vd55g1");
+	module("i2c", "vd55g1", "vd55g1", NULL);
+	srcversion("vd55g1", "D8D774DA3503A5F69364596\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
+
+	fresh();
+	node("i2c", "vd55g");
+	module("i2c", "vd55g", "vd55g", NULL);
+	srcversion("vd55g", "D8D774DA3503A5F69364596\n");
+	CHECK(check_fixture() == -EPERM);
+	drop();
 }
 
 static void test_driver_gate(void)
 {
 	char why[200];
 
+	char how[200];
+
 	/* vd55g with the parameter at 1 or more: trusted */
 	fresh();
 	node("i2c", "vd55g");
 	module("i2c", "vd55g", "vd55g", "1\n");
-	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why)) == 0);
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0) == 0);
+	how[0] = '\0';
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), how, sizeof(how)) == 0);
+	CHECK(strstr(how, "safety-revised vd55g (revision 1)") != NULL);
 	drop();
 
 	fresh();
@@ -171,7 +294,7 @@ static void test_driver_gate(void)
 	fresh();
 	node("i2c", "vd55g");
 	module("i2c", "vd55g", "vd55g", NULL);
-	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why)) == -EPERM);
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0) == -EPERM);
 	CHECK(strstr(why, "no omarchy_sl7_ir_safety") != NULL);
 	drop();
 
@@ -182,7 +305,7 @@ static void test_driver_gate(void)
 	module("i2c", "vd55g0", "vd55g0", NULL);
 	mk("module/vd55g/parameters");
 	put("module/vd55g/parameters/omarchy_sl7_ir_safety", "1\n");
-	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why)) == -EPERM);
+	CHECK(ir_sensor_driver_check(root, RDEV, why, sizeof(why), NULL, 0) == -EPERM);
 	CHECK(strstr(why, "vd55g0") != NULL);
 	drop();
 
@@ -191,6 +314,8 @@ static void test_driver_gate(void)
 	module("i2c", "vd55g1", "vd55g1", "1\n");
 	CHECK(check_fixture() == -EPERM);
 	drop();
+
+	test_vd55g0();
 
 	/* driver vd55g, but its module is another one */
 	fresh();
@@ -233,9 +358,9 @@ static void test_driver_gate(void)
 	fresh();
 	node("i2c", "vd55g");
 	module("i2c", "vd55g", "vd55g", "1\n");
-	CHECK(ir_sensor_driver_check(root, makedev(81, 4), why, sizeof(why)) == -EPERM);
+	CHECK(ir_sensor_driver_check(root, makedev(81, 4), why, sizeof(why), NULL, 0) == -EPERM);
 	/* NULL reason buffer is allowed */
-	CHECK(ir_sensor_driver_check(root, makedev(81, 4), NULL, 0) == -EPERM);
+	CHECK(ir_sensor_driver_check(root, makedev(81, 4), NULL, 0, NULL, 0) == -EPERM);
 	drop();
 }
 

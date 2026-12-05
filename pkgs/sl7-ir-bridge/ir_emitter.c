@@ -3,11 +3,12 @@
  * IR emitter control for a streaming session.
  *
  * The IR emitter is lit by the VD55G0's GPIO 1 strobe alone: it is high for the
- * whole exposure of every frame while the vd55g "LED mode" control is not off
+ * whole exposure of every frame while the sensor's "LED mode" control is not off
  * (stage C of the emitter plan; the PMIC flash is not in the path). The only
  * safety control is therefore the strobe duration, i.e. the exposure, and the
- * frame length. The kernel (linux-sl7 7.2.8-22, patch 0098) holds both to the
- * values Windows Hello uses whenever the strobe is on, whatever is asked.
+ * frame length. The kernel (linux-sl7 7.2.8-22, patch 0098; linux-omarchy
+ * 7.3.6-29, Omarchy patch 3006) holds both to the values Windows Hello uses
+ * whenever the strobe is on, whatever is asked.
  * This file asks for exactly those values, so that the log shows what runs:
  *
  *   before STREAMON:  vblank = 1750 - height   (frame length 1750 lines)
@@ -23,9 +24,10 @@
  * settings change the gains only; exposure and frame length are not settable.
  *
  * Failing closed. Before a session streams, ir_emitter_gate() requires the
- * sensor's bound driver to be the safety-revised vd55g (see ir_trust.c), except
- * on the linux-sl7 kernel, whose own driver holds the timing and which the
- * bridge has always run on as it is. pre_stream then returns 0 only when the
+ * sensor's bound driver to be one known to hold that timing (see ir_trust.c):
+ * the safety-revised vd55g of omarchy-sl7-camera-dkms, or linux-omarchy's
+ * vd55g0 at a reviewed source. The linux-sl7 kernel is the exception: its own
+ * driver holds the timing and the bridge has always run on it as it is. pre_stream then returns 0 only when the
  * emitter is lit within Windows' timing or led_mode is verified none (or the
  * control does not exist); when it cannot say so, the session is refused.
  *
@@ -146,11 +148,12 @@ int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
 	static int denied_logged;
 	struct utsname u;
 	struct stat st;
-	char how[PATH_MAX + 160];
+	char how[PATH_MAX + 160], driver[160];
 	int rc;
 
 	why[0] = '\0';
 	how[0] = '\0';
+	driver[0] = '\0';
 	if (uname(&u) != 0) {
 		snprintf(how, sizeof(how), "uname failed: %s", strerror(errno));
 	} else if (ir_is_linux_sl7(MODULES_ROOT, u.release, how, sizeof(how))) {
@@ -163,7 +166,7 @@ int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
 		snprintf(why, why_len, "cannot stat the IR sensor node \"%s\"", c->sensor_node);
 		rc = -ENODEV;
 	} else {
-		rc = ir_sensor_driver_check(SYSFS_ROOT, st.st_rdev, why, why_len);
+		rc = ir_sensor_driver_check(SYSFS_ROOT, st.st_rdev, why, why_len, driver, sizeof(driver));
 	}
 	if (rc < 0) {
 		ir_log(denied_logged ? IR_LOG_DEBUG : IR_LOG_ERR,
@@ -173,8 +176,7 @@ int ir_emitter_gate(const struct ir_camss *c, char *why, size_t why_len)
 		return rc;
 	}
 	denied_logged = 0;
-	ir_log(IR_LOG_INFO, "emitter gate: sensor bound to the safety-revised vd55g (revision >= %d)",
-	       IR_MIN_SAFETY_REV);
+	ir_log(IR_LOG_INFO, "emitter gate: sensor bound to %s", driver);
 	return 0;
 }
 

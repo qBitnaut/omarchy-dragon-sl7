@@ -12,7 +12,7 @@
 
 pkgname=sl7-ir-bridge
 pkgver=0.1.0
-pkgrel=12
+pkgrel=13
 pkgdesc='On-demand bridge from the Surface Laptop 7 IR camera to a v4l2loopback device (GREY 644x604) for face unlock'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -20,6 +20,7 @@ license=('MIT')
 depends=('glibc' 'kmod' 'systemd' 'systemd-libs')
 makedepends=('gcc' 'make' 'linux-api-headers')
 optdepends=('linux-sl7: kernel with the v4l2loopback module and the IR strobe timing (7.2.8-22 or later)'
+            'linux-omarchy-v4l2loopback: the v4l2loopback module on Omarchy'"'"'s own kernel (linux-omarchy)'
             'v4l-utils: v4l2-ctl and media-ctl for debugging')
 backup=('etc/sl7-ir-bridge.conf')
 install=sl7-ir-bridge.install
