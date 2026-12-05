@@ -81,15 +81,62 @@ check "device tree is romulus13" \
 policies=$(find "$cpufreq" -maxdepth 1 -name 'policy*' 2>/dev/null | wc -l)
 if ((policies == 3)); then pass "3 cpufreq policies"; else fail "cpufreq policies: $policies (want 3)"; fi
 
+# SAM modules in the initramfs. With ENABLE_UKI there is no separate image: the
+# initramfs is the UKI's .initrd PE section, copied out to a temp file for
+# lsinitcpio. A UKI this user cannot read is reported as INFO.
+# BEGIN initrd
+boot_root=${OMARCHY_SL7_BOOT_ROOT:-/boot}
+uki_initrd() { # <uki.efi> <out>: write the .initrd section, exit 1 if none
+  python3 - "$1" "$2" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+if data[:2] != b"MZ":
+    sys.exit(1)
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+if data[pe:pe + 4] != b"PE\0\0":
+    sys.exit(1)
+sections = struct.unpack_from("<H", data, pe + 6)[0]
+entry = pe + 24 + struct.unpack_from("<H", data, pe + 20)[0]
+for _ in range(sections):
+    name = data[entry:entry + 8].rstrip(b"\0")
+    vsize, _vaddr, rsize, rptr = struct.unpack_from("<IIII", data, entry + 8)
+    if name == b".initrd":
+        size = min(vsize, rsize) if vsize else rsize
+        if size == 0 or rptr + size > len(data):
+            sys.exit(1)
+        with open(sys.argv[2], "wb") as out:
+            out.write(data[rptr:rptr + size])
+        sys.exit(0)
+    entry += 40
+sys.exit(1)
+PY
+}
 if command -v lsinitcpio >/dev/null 2>&1; then
   initrd_list=""
-  for img in "/boot/initramfs-linux-sl7.img" /boot/initramfs-linux-sl7*.img; do
+  for img in "$boot_root/initramfs-linux-sl7.img" "$boot_root"/initramfs-linux-sl7*.img; do
     [[ -f $img ]] && { initrd_list=$(lsinitcpio "$img" 2>/dev/null); break; }
   done
   if [[ -z $initrd_list ]]; then
-    for efi in /boot/EFI/Linux/*sl7*.efi /boot/efi/EFI/Linux/*sl7*.efi; do
-      [[ -f $efi ]] && { warn "only a UKI found ($efi); extract the initrd to check modules"; break; }
+    for efi in "$boot_root"/EFI/Linux/*sl7*.efi "$boot_root"/efi/EFI/Linux/*sl7*.efi; do
+      [[ -f $efi ]] || continue
+      if [[ ! -r $efi ]]; then
+        printf 'INFO  initramfs: only a UKI found (%s), not readable as this user; run as root to check its modules\n' "$efi"
+      elif initrd_tmp=$(mktemp -d) && uki_initrd "$efi" "$initrd_tmp/initrd" >/dev/null 2>&1; then
+        initrd_list=$(lsinitcpio "$initrd_tmp/initrd" 2>/dev/null)
+        [[ -n $initrd_list ]] || printf 'INFO  initramfs: could not list the initrd of %s (lsinitcpio)\n' "$efi"
+      else
+        printf 'INFO  initramfs: could not extract the .initrd section of %s\n' "$efi"
+      fi
+      [[ -n ${initrd_tmp:-} ]] && rm -rf "$initrd_tmp"
+      initrd_tmp=""
+      break
     done
+  fi
+  if [[ -z $initrd_list ]]; then
+    :
   elif grep -q 'surface_aggregator' <<<"$initrd_list" && grep -q 'surface_hid' <<<"$initrd_list"; then
     pass "SAM modules in the linux-sl7 initramfs"
   else
@@ -98,6 +145,7 @@ if command -v lsinitcpio >/dev/null 2>&1; then
 else
   warn "lsinitcpio not found; SAM initramfs check skipped"
 fi
+# END initrd
 
 fw_ok() { # path under qcom/
   local sfx d
@@ -612,6 +660,29 @@ if [[ -n $dta ]]; then
     warn "DeviceTreeAuto lists an -el2 device tree (not usable on the SL7; run /usr/lib/omarchy-surface-sl7/update-uki-dtbs)"
   fi
 fi
+
+# Hibernation. Omarchy sets it up on Snapdragon X1 (qualcomm/hibernation.sh): a
+# swap file, resume= on the command line and omarchy-qualcomm-hibernate.service,
+# which unloads Wi-Fi and the DSP drivers around the image. linux-sl7 adds the IR
+# camera path (CAMSS, vd55g, sl7-ir-bridge) that the service does not handle, and
+# a hibernate/restore cycle on linux-sl7 has not been tested.
+# BEGIN hibernation
+hib_swaps=${OMARCHY_SL7_PROC_SWAPS:-/proc/swaps}
+hib_cmdline=${OMARCHY_SL7_PROC_CMDLINE:-/proc/cmdline}
+hib_systemctl=${OMARCHY_SL7_SYSTEMCTL:-systemctl}
+hib_swap=$(awk 'NR > 1 && $2 == "file" { printf "%s %.1fG", $1, $3 / 1048576; exit }' "$hib_swaps" 2>/dev/null)
+hib_resume=$(tr ' ' '\n' <"$hib_cmdline" 2>/dev/null | grep -E '^resume(_offset)?=' | tr '\n' ' ' | sed 's/ $//')
+hib_unit=$("$hib_systemctl" is-enabled omarchy-qualcomm-hibernate.service 2>/dev/null)
+if [[ -n $hib_swap && $hib_resume == *resume=* && $hib_unit == enabled ]]; then
+  printf 'INFO  hibernation: configured (swap file %s; %s; omarchy-qualcomm-hibernate.service enabled)\n' "$hib_swap" "$hib_resume"
+  if grep -qx linux-sl7 "${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}/$kernel/pkgbase" 2>/dev/null; then
+    warn "hibernation is configured but untested on linux-sl7 with the IR camera/DSPs; avoid Hibernate in the system menu until tested"
+  fi
+else
+  printf 'INFO  hibernation: not configured (swap file: %s; resume=: %s; omarchy-qualcomm-hibernate.service: %s)\n' \
+    "${hib_swap:-none}" "${hib_resume:-none}" "${hib_unit:-not found}"
+fi
+# END hibernation
 
 # Hardware video decode from userspace. Iris state is reported above; this only
 # shows whether mpv is told to use it (no mpv.conf hwdec line is not a fault).
