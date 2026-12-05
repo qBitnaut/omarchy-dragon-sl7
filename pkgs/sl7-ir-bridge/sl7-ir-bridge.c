@@ -11,6 +11,13 @@
  * only), streams the CAMSS node and writes frames; when the consumer stops it
  * stops the CAMSS stream after a short grace period and the sensor powers down.
  *
+ * System sleep: the vd55g driver has no system-sleep PM ops, so the sensor
+ * must not stream into suspend or hibernation. The daemon holds a logind
+ * "sleep" delay inhibitor; on PrepareForSleep(true) it stops the session,
+ * refuses new ones and releases the inhibitor; on PrepareForSleep(false) it
+ * allows sessions again and re-takes it (ir_sleep.c, ir_logind.c). Without a
+ * system bus or logind it logs that once and runs as before.
+ *
  * Usage:
  *   sl7-ir-bridge                    run the daemon (systemd Type=simple)
  *   sl7-ir-bridge --selftest [-n N] [-d DEV]
@@ -34,6 +41,8 @@
 #include "ir_emitter.h"
 #include "ir_repack.h"
 #include "ir_selftest.h"
+#include "ir_sleep.h"
+#include "ir_logind.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -95,6 +104,8 @@ struct bridge {
 	int64_t grace_ms, session_max_ms;
 	uint8_t *tight;
 	uint8_t *black;
+	struct ir_sleep sleep;	/* system sleep state (ir_sleep.h) */
+	struct ir_logind *logind;	/* NULL: no bus, no sleep protection */
 };
 
 static long env_ms(const char *name, long def, long lo, long hi)
@@ -413,7 +424,8 @@ static void tick(struct bridge *b, int64_t now)
 {
 	if (b->want) {
 		b->stop_at = -1;
-		if (!b->running && !b->capped && now >= b->retry_at) {
+		if (!b->running && !b->capped && now >= b->retry_at &&
+		    ir_sleep_session_allowed(&b->sleep)) {
 			int rc = session_start(b);
 
 			if (rc < 0) {
@@ -452,7 +464,10 @@ static void tick(struct bridge *b, int64_t now)
 	if (b->running) {
 		int64_t limit = b->seen_frame ? FRAME_GAP_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
 
-		if (now - b->t_start >= b->session_max_ms) {
+		if (b->sleep.sleeping) {
+			/* not expected: PrepareForSleep(true) stops the session */
+			session_stop(b, "system going to sleep");
+		} else if (now - b->t_start >= b->session_max_ms) {
 			session_stop(b, "session cap reached, a new consumer start is required");
 			b->capped = b->want;
 			b->resync_at = now + CAPPED_RESYNC_MS;
@@ -473,7 +488,7 @@ static int next_timeout(const struct bridge *b, int64_t now)
 		MIN_AT(b->t_last_frame + (b->seen_frame ? FRAME_GAP_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS) + 1);
 		if (b->stop_at >= 0)
 			MIN_AT(b->stop_at);
-	} else if (b->want && !b->capped) {
+	} else if (b->want && !b->capped && !b->sleep.sleeping) {
 		MIN_AT(b->retry_at);
 	} else if (b->capped) {
 		MIN_AT(b->resync_at);
@@ -523,6 +538,92 @@ static int pump_frames(struct bridge *b)
 	return 0;
 }
 
+/* ir_sleep_ops for the daemon */
+static int sleep_inhibit(void *ctx)
+{
+	struct bridge *b = ctx;
+
+	return b->logind ? ir_logind_inhibit(b->logind) : -ENOTCONN;
+}
+
+static void sleep_release(void *ctx, int fd)
+{
+	(void)ctx;
+	close(fd);
+}
+
+static bool sleep_stop_session(void *ctx)
+{
+	struct bridge *b = ctx;
+
+	if (!b->running)
+		return false;
+	/* the normal stop path: emitter dark, stream off, sensor released */
+	session_stop(b, "system going to sleep");
+	return true;
+}
+
+static void sleep_resumed(void *ctx)
+{
+	struct bridge *b = ctx;
+
+	/* A consumer that still streams gets a fresh session without waiting
+	 * out an old retry delay; ask v4l2loopback for the count again, the
+	 * event may have been coalesced while asleep. */
+	b->retry_at = 0;
+	b->start_failures = 0;
+	if (resync_usage(b) < 0)
+		ir_log(IR_LOG_WARN, "resume: cannot re-read the loopback client count");
+}
+
+static const struct ir_sleep_ops sleep_ops = {
+	.inhibit = sleep_inhibit,
+	.release = sleep_release,
+	.stop_session = sleep_stop_session,
+	.resumed = sleep_resumed,
+};
+
+static void on_prepare_for_sleep(void *ctx, bool start)
+{
+	struct bridge *b = ctx;
+
+	ir_sleep_prepare(&b->sleep, start);
+}
+
+/* Connect to logind and start watching for sleep. Returns 0, or -1 when
+ * there is no bus or logind (the caller then runs without sleep protection:
+ * fail open, see README "System sleep"). */
+static int sleep_connect(struct bridge *b)
+{
+	int preparing;
+
+	b->logind = ir_logind_open(on_prepare_for_sleep, b);
+	if (!b->logind)
+		return -1;
+	preparing = ir_logind_preparing(b->logind);
+	if (preparing < 0) {
+		ir_log(IR_LOG_WARN, "sleep: cannot read logind PreparingForSleep: %s",
+		       strerror(-preparing));
+		ir_logind_close(b->logind);
+		b->logind = NULL;
+		return -1;
+	}
+	ir_sleep_enable(&b->sleep, preparing > 0);
+	return 0;
+}
+
+/* The bus connection failed: reconnect once, else run without sleep
+ * protection. */
+static void sleep_bus_lost(struct bridge *b, int err)
+{
+	ir_log(IR_LOG_WARN, "sleep: system bus connection lost: %s, reconnecting", strerror(-err));
+	ir_logind_close(b->logind);
+	b->logind = NULL;
+	if (sleep_connect(b) == 0)
+		return;
+	ir_sleep_disable(&b->sleep, "system bus or logind unavailable");
+}
+
 static int wait_for_loopback(struct bridge *b, int sfd)
 {
 	int64_t deadline = ir_now_ms() + LOOPBACK_WAIT_MS;
@@ -560,6 +661,7 @@ static int run_daemon(void)
 	conf = getenv("IR_EMITTER");
 	ir_emitter_configure(conf);
 	ir_camss_configure(getenv("IR_CSID"), getenv("IR_VFE_RDI"));
+	ir_sleep_init(&b.sleep, &sleep_ops, &b);
 	b.tight = malloc(IR_FRAME_SIZE);
 	b.black = calloc(1, IR_FRAME_SIZE);
 	if (!b.tight || !b.black)
@@ -589,19 +691,34 @@ static int run_daemon(void)
 	unlink(FOREIGN_STATE_FILE);
 	unlink(UNTRUSTED_STATE_FILE);
 	ir_camss_release_stale();
+	/* after the loopback is open: the resume hook re-reads its client count */
+	if (sleep_connect(&b) < 0)
+		ir_log(IR_LOG_WARN, "sleep: no system bus or logind; running without sleep "
+		       "protection (the IR camera is not stopped before suspend or hibernation)");
 	ir_log(IR_LOG_INFO, "sl7-ir-bridge %s idle on %s (stop grace %lld ms, session cap %lld ms)",
 	       VERSION, b.lb_path, (long long)b.grace_ms, (long long)b.session_max_ms);
 
 	for (;;) {
-		struct pollfd pf[3];
-		int np = 2, pr;
+		struct pollfd pf[4];
+		int np = 2, pr, cam = -1, timeout;
 
 		tick(&b, ir_now_ms());
 		pf[0] = (struct pollfd){ .fd = sfd, .events = POLLIN };
 		pf[1] = (struct pollfd){ .fd = b.lb_fd, .events = POLLPRI };
-		if (b.running)
+		timeout = next_timeout(&b, ir_now_ms());
+		if (b.logind) {
+			int bt = ir_logind_timeout_ms(b.logind);
+
+			pf[np++] = (struct pollfd){ .fd = ir_logind_fd(b.logind),
+						    .events = ir_logind_events(b.logind) };
+			if (bt >= 0 && (timeout < 0 || bt < timeout))
+				timeout = bt;
+		}
+		if (b.running) {
+			cam = np;
 			pf[np++] = (struct pollfd){ .fd = b.cam.video_fd, .events = POLLIN };
-		pr = poll(pf, np, next_timeout(&b, ir_now_ms()));
+		}
+		pr = poll(pf, np, timeout);
 		if (pr < 0) {
 			if (errno == EINTR)
 				continue;
@@ -618,12 +735,22 @@ static int run_daemon(void)
 		}
 		if ((pf[1].revents & POLLPRI) && drain_events(&b) < 0)
 			break;
-		if (b.running && np == 3 && pf[2].revents) {
+		/* the bus first: PrepareForSleep(true) stops the session, so no
+		 * frame is pumped after it. Messages that sd-bus queued during a
+		 * synchronous call make ir_logind_timeout_ms() return 0, so the
+		 * next poll does not block on them. */
+		if (b.logind) {
+			int br = ir_logind_process(b.logind);
+
+			if (br < 0)
+				sleep_bus_lost(&b, br);
+		}
+		if (b.running && cam >= 0 && pf[cam].revents) {
 			int pr2 = pump_frames(&b);
 
 			if (pr2 == -2)
 				break;
-			if (pr2 < 0 || (pf[2].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+			if (pr2 < 0 || (pf[cam].revents & (POLLERR | POLLHUP | POLLNVAL))) {
 				session_stop(&b, "CAMSS stream error");
 				b.retry_at = ir_now_ms() + RETRY_MS;
 			}
@@ -631,6 +758,8 @@ static int run_daemon(void)
 	}
 	if (b.running)
 		session_stop(&b, "shutdown");
+	/* exit closes the inhibitor fd */
+	ir_logind_close(b.logind);
 	close(b.lb_fd);
 	free(b.tight);
 	free(b.black);
