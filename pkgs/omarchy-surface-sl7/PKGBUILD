@@ -6,7 +6,7 @@
 
 pkgname=omarchy-surface-sl7
 pkgver=0.1.0
-pkgrel=68
+pkgrel=69
 pkgdesc='Omarchy add-on for the Microsoft Surface Laptop 7 (Snapdragon X): initramfs, UKI device trees, touch resume, firmware installer'
 arch=('aarch64')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -123,7 +123,7 @@ source=("sl7-mac-$_slmac_commit.tar.gz::https://github.com/valeronm/sl7-mac/arch
         'omarchy-surface-sl7-low-battery-poweroff'
         '25-omarchy-sl7-device-trees.pre-hook')
 sha256sums=('ba3d524894ab1e691432417c50d8ea22f85b4a7b5bd70cb4ac609024814bd097'
-            '8a455783faeb4d164d3186eb8240ba08725289bca4514c1a9dda7e9cee9f7415'
+            '9158c5d87a937f6428c6bef753639f5e15c1ca485b3a9a8931716e74829e5d95'
             '03007a78a59ffaca8fa22000030c80081887a6b19a671b51dc99ed7244a57d5e'
             'c30667a4a8c7707c90afba346b8dad70a84ab1c0ef3f4c29a53d439de5f72f59'
             '3c81aeb67f7b666952c66b1bc3ac56efcfbe1361b1ee056b84a63bc1a50ee6b7'
@@ -134,7 +134,7 @@ sha256sums=('ba3d524894ab1e691432417c50d8ea22f85b4a7b5bd70cb4ac609024814bd097'
             '8c483b94075a56d5fad7628bd8f548b8384c3a7f944611c68b00f08fce759d43'
             '3f1bc9139edcbba8320a739e05dbe1fddffe044e7c41ddeb00083a4abfe9dd24'
             '74850086b1b946293ea7812764ea1633b3e509d38dd6f46265987e9868f48f18'
-            'd7f790e4922e2c5c5d493b1b9b79d18dea00b83b24eb77ec5bc040c23a95ae79'
+            '6cd35b0852147995ef6ba9b8eb6f4d3c0dc04c48ebc51c3f335e769d13d22932'
             '64a6520c18dae8205e6802e7081a831a943412e4d5c7ef4d5f4cd81d1a9800d5'
             'b2b08c6b796cc43f3b807b9c083bb906577edfa7027a588867f9488fa92a439c'
             '897147e955439937365d1ae2e44c051faada34cf75684e9f74b391c73219585a'
@@ -146,7 +146,7 @@ sha256sums=('ba3d524894ab1e691432417c50d8ea22f85b4a7b5bd70cb4ac609024814bd097'
             'ca8d09a8500c6bef7817d436fee54c1f56a2fdcf2a264e280debb60a922852eb'
             'eb0d712fd5d1cf085baf5434b332e4937f1ba24e5773e45c2597d85ec8e4b158'
             'e2671c83d613ef666e2739d2ac2c8685d880686986799e394920f325d9ea3c1d'
-            '26189be21d0390456265686158a04cd7981d8137262a971bcb6603ef44f70377'
+            '5dd6d8e783a1ec72446ab7e68a038a6573b0ef0aefaf7a52a1b57c1210d39019'
             '115fc3085f3d8feb40a861d44ddfbf0f8f8e67b03900713a5b041e81f443da6f'
             '4c157c02a231a476c07e903b9f8a902718fa6f93a16c201ee19edbcf3a1e630a'
             '7a6371794d31bf83550519c6d23930d8845b626c804026db67008c8577529f61'

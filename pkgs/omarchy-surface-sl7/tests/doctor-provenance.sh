@@ -322,6 +322,127 @@ dtbs_case "uki-dtbs: no linux-sl7, block lists romulus13: PASS" "$u/nomods" \
   "$(uki_block_of "" "$u/boot/linux-omarchy/qcom/$r13")" "PASS"
 dtbs_case "uki-dtbs: no linux-sl7, no block: FAIL" "$u/nomods" "" "FAIL"
 
+# ---- hibernation block: INFO, plus WARN when configured on linux-sl7 ----
+sed -n '/^# BEGIN hibernation$/,/^# END hibernation$/p' "$doctor" >"$tmp/hib.sh"
+if [[ ! -s $tmp/hib.sh ]]; then
+  echo "FAIL: hibernation block not found in sl7-doctor" >&2
+  exit 1
+fi
+h=$tmp/h
+mkdir -p "$h"
+printf 'Filename\tType\tSize\tUsed\tPriority\n/swap/swapfile                          file\t\t15832060\t0\t-2\n' >"$h/swaps-file"
+printf 'Filename\tType\tSize\tUsed\tPriority\n/dev/zram0                              partition\t8000000\t0\t100\n' >"$h/swaps-zram"
+echo "root=/dev/mapper/root rw resume=/dev/mapper/root resume_offset=1867407 quiet" >"$h/cmdline-resume"
+echo "root=/dev/mapper/root rw quiet" >"$h/cmdline-plain"
+cat >"$h/systemctl" <<'SHIM'
+#!/bin/bash
+cat "$(dirname "$0")/unit-state"
+[[ $(cat "$(dirname "$0")/unit-state") == enabled ]]
+SHIM
+chmod +x "$h/systemctl"
+# hib_case <name> <kernel> <swaps> <cmdline> <unit state> <want glob>
+hib_case() {
+  local name=$1 want=$6 got
+  printf '%s\n' "$5" >"$h/unit-state"
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    warn() { echo "WARN $1"; }
+    kernel=$2
+    export OMARCHY_SL7_MODULES_DIR=$tmp/modules
+    export OMARCHY_SL7_PROC_SWAPS=$3
+    export OMARCHY_SL7_PROC_CMDLINE=$4
+    export OMARCHY_SL7_SYSTEMCTL=$h/systemctl
+    # shellcheck disable=SC1091
+    source "$tmp/hib.sh"
+  )
+  got=$(tr '\n' '|' <<<"$got")
+  # shellcheck disable=SC2053 # $want is a glob on purpose
+  if [[ $got == $want ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+hib_case "hibernation: configured on linux-sl7: INFO then WARN" 7.2.15-sl7 "$h/swaps-file" "$h/cmdline-resume" enabled \
+  "INFO  hibernation: configured (swap file /swap/swapfile 15.1G; resume=/dev/mapper/root resume_offset=1867407; *)|WARN hibernation is configured but untested on linux-sl7*|"
+hib_case "hibernation: configured on another kernel: INFO only" 7.3.6-omarchy "$h/swaps-file" "$h/cmdline-resume" enabled \
+  "INFO  hibernation: configured*|"
+hib_case "hibernation: no resume=: not configured" 7.2.15-sl7 "$h/swaps-file" "$h/cmdline-plain" enabled \
+  "INFO  hibernation: not configured (swap file: /swap/swapfile 15.1G; resume=: none; *enabled)|"
+hib_case "hibernation: zram only, unit disabled: not configured" 7.2.15-sl7 "$h/swaps-zram" "$h/cmdline-resume" disabled \
+  "INFO  hibernation: not configured (swap file: none; *service: disabled)|"
+
+# ---- initrd block: SAM modules, also from a UKI's .initrd section ----
+sed -n '/^# BEGIN initrd$/,/^# END initrd$/p' "$doctor" >"$tmp/initrd.sh"
+if [[ ! -s $tmp/initrd.sh ]]; then
+  echo "FAIL: initrd block not found in sl7-doctor" >&2
+  exit 1
+fi
+# make_uki <out> <initrd text>: a minimal PE with .linux and .initrd sections
+make_uki() {
+  python3 - "$1" "$2" <<'PY'
+import struct
+import sys
+
+payloads = [(b".linux", b"KERNEL" * 10), (b".initrd", sys.argv[2].encode())]
+pe = 0x80
+opt = 0xF0
+table = pe + 24 + opt
+raw = table + 40 * len(payloads)
+data = bytearray(raw)
+data[0:2] = b"MZ"
+struct.pack_into("<I", data, 0x3C, pe)
+data[pe:pe + 4] = b"PE\0\0"
+struct.pack_into("<HH", data, pe + 4, 0xAA64, len(payloads))
+struct.pack_into("<H", data, pe + 20, opt)
+for i, (name, body) in enumerate(payloads):
+    entry = table + 40 * i
+    data[entry:entry + 8] = name.ljust(8, b"\0")
+    struct.pack_into("<IIII", data, entry + 8, len(body), 0x1000 * (i + 1), len(body) + 7, len(data))
+    data += body + b"\0" * 7
+open(sys.argv[1], "wb").write(data)
+PY
+}
+# initrd_case <name> <boot root> <want>
+initrd_case() {
+  local name=$1 want=$3 got
+  got=$(
+    pass() { echo "PASS"; }
+    fail() { echo "FAIL"; }
+    warn() { echo "WARN"; }
+    lsinitcpio() { tr -d '\0' <"$1"; }
+    export OMARCHY_SL7_BOOT_ROOT=$2
+    # shellcheck disable=SC1091
+    source "$tmp/initrd.sh"
+  )
+  got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
+  if [[ $got == "$want" ]]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: got '$got', want '$want'" >&2
+    failures=$((failures + 1))
+  fi
+}
+b=$tmp/b
+mkdir -p "$b/good/EFI/Linux" "$b/bad/EFI/Linux" "$b/notpe/EFI/Linux" "$b/img" "$b/none"
+make_uki "$b/good/EFI/Linux/0123_linux-sl7.efi" "usr/lib/modules/x/surface_aggregator.ko.zst
+usr/lib/modules/x/surface_hid.ko.zst"
+make_uki "$b/bad/EFI/Linux/0123_linux-sl7.efi" "usr/lib/modules/x/msm.ko.zst"
+echo "not a PE file" >"$b/notpe/EFI/Linux/0123_linux-sl7.efi"
+printf 'surface_aggregator.ko\nsurface_hid.ko\n' >"$b/img/initramfs-linux-sl7.img"
+initrd_case "initrd: UKI whose .initrd has the SAM modules: PASS" "$b/good" "PASS"
+initrd_case "initrd: UKI whose .initrd lacks them: FAIL" "$b/bad" "FAIL"
+initrd_case "initrd: UKI that is not a PE file: INFO" "$b/notpe" "INFO"
+initrd_case "initrd: separate image: PASS" "$b/img" "PASS"
+initrd_case "initrd: nothing found: silent" "$b/none" ""
+if ((EUID != 0)); then
+  chmod 000 "$b/good/EFI/Linux/0123_linux-sl7.efi"
+  initrd_case "initrd: UKI not readable as this user: INFO" "$b/good" "INFO"
+  chmod 644 "$b/good/EFI/Linux/0123_linux-sl7.efi"
+fi
+
 if ((failures)); then
   echo "$failures case(s) failed" >&2
   exit 1
