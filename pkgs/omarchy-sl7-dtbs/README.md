@@ -67,7 +67,7 @@ kernel patch that `linux-omarchy` does not carry, and anything on the 15 inch
 
 The earlier builds of this package (7.3-83.x, full trees) never carried `st,leds` or an
 `st,vd55g*` compatible, because `linux-omarchy`'s `vd55g0` then drove the strobe with no
-limit on exposure. That changed in `linux-omarchy` 7.3.6-29: Omarchy patch 3006 holds the
+limit on exposure. That changed in `linux-omarchy` 7.3.6-26: Omarchy patch 3006 holds the
 strobe to Windows' timing while it is on (manual exposure of at most 100 lines, a frame of
 at least 1750, limits written before the strobe at stream start and mid-stream), tested by
 its author on a Surface Laptop 7 15". The overlay relies on that:
@@ -76,8 +76,13 @@ its author on a Surface Laptop 7 15". The overlay relies on that:
   sensor is bound to `vd55g0` whose `/sys/module/vd55g0/srcversion` is one it was reviewed
   against; any other driver or source, and it refuses the session (password only). See its
   README.
-- A `vd55g0` built without patch 3006 would strobe without the limits, which is why the
-  bridge checks the source, not the kernel version.
+- A `vd55g0` built without patch 3006 (`linux-omarchy` 7.3.6-25 and older) would strobe
+  without the limits, for the bridge or for any process that can open the sensor. So the
+  package depends on `linux-omarchy>=7.3.6-26`, and `update-uki-dtbs` applies the overlay
+  only when every installed `linux-omarchy` has a `vd55g0.ko` whose srcversion
+  (`modinfo -F srcversion`) is in the reviewed list, the bridge's; otherwise that kernel's
+  UKI gets the stock trees and no strobe wiring. A test keeps the lists of the bridge,
+  `sl7-doctor` and `update-uki-dtbs` in step.
 - Any process that can open the sensor's V4L2 subdevice can set its flash LED mode, as on
   `linux-sl7`; the driver's limits apply to it too.
 - `check-dtbs.sh` checks `st,leds` is set once, to 1, on the IR sensor, and that

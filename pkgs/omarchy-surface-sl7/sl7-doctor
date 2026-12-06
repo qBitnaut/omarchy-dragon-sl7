@@ -466,7 +466,7 @@ if ((kt_om)); then
       kt_om_lost="the IR camera and face unlock"
       printf 'INFO  kernel trial: omarchy-sl7-dtbs is installed: linux-omarchy gets romulus13 with its overlay (%s)\n' "$kt_ov_dir"
     else
-      warn "kernel trial: omarchy-sl7-dtbs is installed but $kt_ov_dir/$kt_r13 is missing (its overlay did not apply, see update-uki-dtbs, or no boot image was built since); linux-omarchy has no IR camera; $kt_fix"
+      warn "kernel trial: omarchy-sl7-dtbs is installed but $kt_ov_dir/$kt_r13 is missing (its overlay did not apply or linux-omarchy's vd55g0 is not a reviewed source, see sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs --print, or no boot image was built since); linux-omarchy has no IR camera; $kt_fix"
     fi
   fi
   if ((kt_sl7)); then
@@ -1059,7 +1059,11 @@ else
       if [[ -n $ig_src && " $ig_vd55g0_trusted " == *" $ig_src "* ]]; then
         pass "IR sensor bound to linux-omarchy's vd55g0 at a reviewed source (srcversion $ig_src)"
       else
-        warn "IR sensor is bound to vd55g0 with srcversion ${ig_src:-missing}, not a source sl7-ir-bridge trusts; it refuses IR sessions and face unlock falls back to the password until that source is reviewed (its strobe limits) and listed in the bridge"
+        if ((ig_overlay)); then
+          warn "IR emitter limits unverified: the running tree wires the IR emitter to the sensor's strobe (omarchy-sl7-dtbs), but the bound vd55g0 (srcversion ${ig_src:-missing}) is not a source whose strobe limits were reviewed, so any process that can open the sensor may run the emitter without them; sl7-ir-bridge refuses IR sessions (password only). Remove omarchy-sl7-dtbs and run sudo limine-mkinitcpio, or boot linux-sl7, until that source is reviewed"
+        else
+          warn "IR sensor is bound to vd55g0 with srcversion ${ig_src:-missing}, not a source sl7-ir-bridge trusts; it refuses IR sessions and face unlock falls back to the password until that source is reviewed (its strobe limits) and listed in the bridge"
+        fi
       fi
     elif compgen -G "$ig_sys/bus/i2c/drivers/vd55g/*-0010" >/dev/null; then
       ig_rev=$(cat "$ig_sys/module/vd55g/parameters/omarchy_sl7_ir_safety" 2>/dev/null)

@@ -40,9 +40,10 @@
 # instead: in step 3 while linux-sl7 is installed, and in uki.conf itself once
 # it is gone (step 4, after the cut-over), where Omarchy's writer would
 # otherwise name the stock trees. A tree the overlay cannot be applied to, or
-# that does not check out, is not used: linux-omarchy then keeps Omarchy's
-# stock trees (no IR camera), and the directory is emptied. Without the overlay
-# package nothing of this happens and the directory is removed.
+# that does not check out, or a linux-omarchy whose vd55g0 is not a source
+# whose IR strobe limits were reviewed, is not used: linux-omarchy then keeps
+# Omarchy's stock trees (no IR camera), and the directory is emptied. Without
+# the overlay package nothing of this happens and the directory is removed.
 #
 # Run by 85-omarchy-surface-sl7-dtbs.hook after linux-sl7 or linux-aarch64
 # installs/upgrades, and with --boot-hook from /etc/boot/hooks/pre.d before
@@ -62,6 +63,7 @@ dt_overlay=${OMARCHY_SL7_DT_OVERLAY:-/usr/share/omarchy-sl7-dtbs/x1e80100-micros
 overlaid_dtb_dir=${OMARCHY_SL7_OVERLAID_DTB_DIR:-/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom}
 fdtoverlay=${OMARCHY_SL7_FDTOVERLAY:-fdtoverlay}
 fdtget=${OMARCHY_SL7_FDTGET:-fdtget}
+modinfo=${OMARCHY_SL7_MODINFO:-modinfo}
 boards=(x1e80100-microsoft-romulus13 x1e80100-microsoft-romulus15)
 managed_begin="# BEGIN OMARCHY QUALCOMM DEVICE TREES"
 managed_end="# END OMARCHY QUALCOMM DEVICE TREES"
@@ -157,7 +159,7 @@ remove_overlaid_dtbs() {
   local board removed=0
   for board in "${boards[@]}"; do
     if [[ -e $overlaid_dtb_dir/$board.dtb ]]; then
-      rm -f "$overlaid_dtb_dir/$board.dtb"
+      rm -rf -- "${overlaid_dtb_dir:?}/$board.dtb" 2>/dev/null || true
       removed=1
     fi
   done
@@ -168,11 +170,51 @@ remove_overlaid_dtbs() {
   return 0
 }
 
+# The vd55g0 sources whose strobe limits were reviewed (linux-omarchy 7.3.6-26
+# with Omarchy patch 3006: manual exposure of at most 100 lines and a frame of
+# at least 1750 while the strobe is on), by the module's srcversion. The same
+# list as IR_VD55G0_TRUSTED_SRCVERSIONS in sl7-ir-bridge's ir_trust.h and
+# ig_vd55g0_trusted in sl7-doctor; tests/doctor-provenance.sh keeps the three in
+# step. The overlay wires the IR emitter to the sensor's strobe (st,leds), and
+# the sensor's subdevice is open to the seat user, so it goes only into the UKI
+# of kernels whose vd55g0 is one of these: a vd55g0 without 3006 (7.3.6-25 and
+# older) strobes with no limit.
+vd55g0_reviewed_srcversions="D8D774DA3503A5F69364596"
+
+# vd55g0_unreviewed: prints a reason and returns 0 when any installed
+# linux-omarchy kernel lacks a vd55g0 module of a reviewed source (all of
+# linux-omarchy's UKIs share one configuration); returns 1 when every one has it.
+vd55g0_unreviewed() {
+  local dir kver mod src found=0
+  for dir in "$modules_root"/*/; do
+    dir=${dir%/}
+    [[ -f $dir/pkgbase && $(<"$dir/pkgbase") == linux-omarchy ]] || continue
+    kver=${dir##*/}
+    found=1
+    mod=$(find "$dir" -name 'vd55g0.ko' -o -name 'vd55g0.ko.*' 2>/dev/null | head -n 1)
+    if [[ -z $mod ]]; then
+      echo "linux-omarchy $kver has no vd55g0 module"
+      return 0
+    fi
+    src=$("$modinfo" -F srcversion "$mod" 2>/dev/null | head -n 1 || true)
+    if [[ -z $src || " $vd55g0_reviewed_srcversions " != *" $src "* ]]; then
+      echo "linux-omarchy $kver's vd55g0 (srcversion ${src:-unreadable}) is not a source whose IR strobe limits were reviewed"
+      return 0
+    fi
+  done
+  if ((!found)); then
+    echo "no linux-omarchy kernel"
+    return 0
+  fi
+  return 1
+}
+
 # overlay_dtbs: apply omarchy-sl7-dtbs' overlay to linux-omarchy-dtbs'
 # romulus13 into $overlaid_dtb_dir, and set omarchy_trees to the directory
-# linux-omarchy's UKI is to use: that one when the overlaid tree checks out,
-# linux-omarchy-dtbs' own otherwise. Never fails: without the overlay the
-# stock trees are simply used.
+# linux-omarchy's UKI is to use: that one when the overlaid tree checks out
+# and every installed linux-omarchy has a reviewed vd55g0, linux-omarchy-dtbs'
+# own otherwise. Never fails, and never leaves omarchy_trees pointing at a
+# missing or partly written tree: on any error the stock trees are used.
 omarchy_trees=$omarchy_dtb_dir
 overlay_dtbs() {
   omarchy_trees=$omarchy_dtb_dir
@@ -180,17 +222,27 @@ overlay_dtbs() {
     remove_overlaid_dtbs
     return 0
   fi
-  local src=$omarchy_dtb_dir/${boards[0]}.dtb tmp dtb ir led ir_led front_led marker board
+  local src=$omarchy_dtb_dir/${boards[0]}.dtb tmp dtb ir led ir_led front_led marker board why
+  local stock="linux-omarchy keeps Omarchy's stock trees, no IR camera"
   if [[ ! -f $src ]]; then
     remove_overlaid_dtbs
     return 0
   fi
-  if ! command -v "$fdtoverlay" >/dev/null 2>&1 || ! command -v "$fdtget" >/dev/null 2>&1; then
-    echo "omarchy-surface-sl7: fdtoverlay or fdtget not found (dtc); linux-omarchy keeps Omarchy's stock trees, no IR camera" >&2
+  if why=$(vd55g0_unreviewed); then
+    echo "omarchy-surface-sl7: not applying $dt_overlay: $why; $stock" >&2
     remove_overlaid_dtbs
     return 0
   fi
-  tmp=$(mktemp -d)
+  if ! command -v "$fdtoverlay" >/dev/null 2>&1 || ! command -v "$fdtget" >/dev/null 2>&1; then
+    echo "omarchy-surface-sl7: fdtoverlay or fdtget not found (dtc); $stock" >&2
+    remove_overlaid_dtbs
+    return 0
+  fi
+  if ! tmp=$(mktemp -d) || [[ -z $tmp || ! -d $tmp ]]; then
+    echo "omarchy-surface-sl7: no temporary directory for the overlay; $stock" >&2
+    remove_overlaid_dtbs
+    return 0
+  fi
   dtb=$tmp/${boards[0]}.dtb
   # The merged tree must carry what the overlay adds: the IR sensor for the
   # vd55g0 driver, the camera indicator as its privacy LED, and the marker.
@@ -204,33 +256,49 @@ overlay_dtbs() {
     front_led=$("$fdtget" -t x "$dtb" /soc@0/cci@ac16000/i2c-bus@1/camera@36 leds 2>/dev/null || true)
     marker=$("$fdtget" -t s "$dtb" / omarchy-sl7,dtbs-version 2>/dev/null || true)
     if [[ $ir != st,vd55g0 || -z $led || $ir_led != "$led" || $front_led != "$led" || -z $marker ]]; then
-      echo "omarchy-surface-sl7: the overlaid $src does not check out (IR sensor '$ir', LED '$ir_led', front camera LED '$front_led', indicator '$led', marker '$marker'); linux-omarchy keeps Omarchy's stock trees, no IR camera" >&2
+      echo "omarchy-surface-sl7: the overlaid $src does not check out (IR sensor '$ir', LED '$ir_led', front camera LED '$front_led', indicator '$led', marker '$marker'); $stock" >&2
       rm -rf "$tmp"
       remove_overlaid_dtbs
       return 0
     fi
   else
-    echo "omarchy-surface-sl7: $dt_overlay does not apply to $src ($(tr '\n' ' ' <"$tmp/err")); linux-omarchy keeps Omarchy's stock trees, no IR camera" >&2
+    echo "omarchy-surface-sl7: $dt_overlay does not apply to $src ($(tr '\n' ' ' <"$tmp/err")); $stock" >&2
     rm -rf "$tmp"
     remove_overlaid_dtbs
     return 0
   fi
   # The 15 inch keeps Omarchy's tree as it is.
-  [[ -f $omarchy_dtb_dir/${boards[1]}.dtb ]] && cp "$omarchy_dtb_dir/${boards[1]}.dtb" "$tmp/${boards[1]}.dtb"
-  mkdir -p "$overlaid_dtb_dir"
-  local changed=0
+  if [[ -f $omarchy_dtb_dir/${boards[1]}.dtb ]] &&
+    ! cp "$omarchy_dtb_dir/${boards[1]}.dtb" "$tmp/${boards[1]}.dtb"; then
+    echo "omarchy-surface-sl7: could not copy $omarchy_dtb_dir/${boards[1]}.dtb; $stock" >&2
+    rm -rf "$tmp"
+    remove_overlaid_dtbs
+    return 0
+  fi
+  local changed=0 ok=1
+  if ! mkdir -p "$overlaid_dtb_dir" 2>/dev/null; then
+    ok=0
+  fi
   for board in "${boards[@]}"; do
+    ((ok)) || break
     if [[ -f $tmp/$board.dtb ]]; then
       if ! cmp -s "$tmp/$board.dtb" "$overlaid_dtb_dir/$board.dtb" 2>/dev/null; then
-        install -m644 "$tmp/$board.dtb" "$overlaid_dtb_dir/$board.dtb"
+        install -m644 "$tmp/$board.dtb" "$overlaid_dtb_dir/$board.dtb" 2>/dev/null || ok=0
         changed=1
       fi
+      # What the UKI will read must be exactly what was checked.
+      [[ -f $overlaid_dtb_dir/$board.dtb ]] && cmp -s "$tmp/$board.dtb" "$overlaid_dtb_dir/$board.dtb" || ok=0
     elif [[ -e $overlaid_dtb_dir/$board.dtb ]]; then
-      rm -f "$overlaid_dtb_dir/$board.dtb"
+      rm -f "$overlaid_dtb_dir/$board.dtb" 2>/dev/null || ok=0
       changed=1
     fi
   done
   rm -rf "$tmp"
+  if ((!ok)); then
+    echo "omarchy-surface-sl7: could not write the overlaid trees to $overlaid_dtb_dir; $stock" >&2
+    remove_overlaid_dtbs
+    return 0
+  fi
   omarchy_trees=$overlaid_dtb_dir
   if ((changed)); then
     echo "omarchy-surface-sl7: romulus13 for linux-omarchy with the omarchy-sl7-dtbs overlay ($marker) in $overlaid_dtb_dir"
@@ -261,6 +329,10 @@ if ((${#kvers[@]} == 0)); then
   if [[ $mode == print ]]; then
     echo "no linux-sl7 device trees under $modules_root"
     if ((omarchy_kernel)) && [[ -f $dt_overlay && -f $omarchy_dtb_dir/${boards[0]}.dtb ]]; then
+      if why=$(vd55g0_unreviewed); then
+        echo "not applying $dt_overlay: $why"
+        exit 0
+      fi
       echo "apply $dt_overlay to $omarchy_dtb_dir/${boards[0]}.dtb -> $overlaid_dtb_dir"
       echo "write the device tree block in $uki_config for $overlaid_dtb_dir"
     fi
@@ -289,7 +361,10 @@ if [[ $mode == print ]]; then
     echo "write the device tree block in $uki_config ($stock_writer not found)"
   fi
   if ((omarchy_kernel)) && [[ -f $omarchy_dtb_dir/${boards[0]}.dtb ]]; then
-    if [[ -f $dt_overlay ]]; then
+    if [[ -f $dt_overlay ]] && why=$(vd55g0_unreviewed); then
+      echo "not applying $dt_overlay: $why"
+      echo "write $omarchy_uki_config: $uki_config with the device tree block for $omarchy_dtb_dir (linux-omarchy's UKI)"
+    elif [[ -f $dt_overlay ]]; then
       echo "apply $dt_overlay to $omarchy_dtb_dir/${boards[0]}.dtb -> $overlaid_dtb_dir"
       echo "write $omarchy_uki_config: $uki_config with the device tree block for $overlaid_dtb_dir (linux-omarchy's UKI)"
     else

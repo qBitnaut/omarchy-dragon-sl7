@@ -26,10 +26,16 @@ license=(GPL-2.0-only)
 makedepends=(dtc linux-omarchy-headers)
 # fdtoverlay and fdtget apply and check the overlay at each boot image build;
 # update-uki-dtbs of omarchy-surface-sl7 0.1.0-74 is the first that does.
-# linux-omarchy-dtbs: the trees the overlay applies to.
+# linux-omarchy-dtbs: the trees the overlay applies to (7.3-106 is the one it
+# was written against). linux-omarchy 7.3.6-26 is the first whose vd55g0
+# limits the strobe (Omarchy patch 3006); older ones drive the emitter the
+# overlay wires to it with no limit. update-uki-dtbs also checks each
+# installed linux-omarchy's vd55g0 against the reviewed sources before it
+# applies the overlay.
 # dtc 1.7.1 is the first whose fdtoverlay keeps the phandle of a node an
 # overlay labels (the camera indicator).
-depends=('dtc>=1.7.1' linux-omarchy-dtbs 'omarchy-surface-sl7>=0.1.0-74')
+depends=('dtc>=1.7.1' 'linux-omarchy-dtbs>=7.3-106' 'linux-omarchy>=7.3.6-26'
+         'omarchy-surface-sl7>=0.1.0-74')
 optdepends=('sl7-ir-bridge: face unlock with the IR camera (0.1.0-13 or later trusts linux-omarchy'"'"'s vd55g0)'
             'linux-omarchy-v4l2loopback: the IR camera device sl7-ir-bridge feeds')
 # The full-tree builds of this package (7.3-83.x) installed into
@@ -41,7 +47,7 @@ conflicts=(omarchy-sl7-camera-dkms)
 
 _dtso=x1e80100-microsoft-romulus13-sl7.dtso
 source=("$_dtso")
-b2sums=('e418e6423e2bbbf1e3ae4d8d1af961387a350cb9ee41667cb59b853578e62b33fc9e7adc42836497094edfba09eb231117315c324db8c077988b26ec84c1374d')
+b2sums=('949ca146e03e906517bd472337dfb8a8096b272edd447cd8e5b36492cda4f8daf6a11f489170ed0beab7af2a1cd7aa30dbc2bd3508f66585858242d6b811efac')
 
 # The tree's marker property gets this package's version.
 prepare() {

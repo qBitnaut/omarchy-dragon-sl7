@@ -14,7 +14,7 @@
  *    and LDO6_M 1.8 V, all pinned;
  *  - st,leds = <1>: the IR emitter is lit by the sensor's GPIO 1 strobe
  *    (Windows writes 0x0468 = 0x02), with no flash driver in between.
- *    linux-omarchy's vd55g0 (Omarchy patch 3006, from 7.3.6-29) holds the
+ *    linux-omarchy's vd55g0 (Omarchy patch 3006, from 7.3.6-26) holds the
  *    strobe to Windows' timing while it is on: manual exposure of at most
  *    100 lines, a frame of at least 1750. The PM8550 flash stays disabled;
  *  - the camera indicator as the IR camera's "privacy" LED too (linux-sl7

@@ -153,7 +153,7 @@ gate_case() {
   got=$(
     pass() { echo "PASS"; }
     fail() { echo "FAIL"; }
-    warn() { echo "WARN"; }
+    warn() { echo "WARN $*"; }
     kernel=$kernel_name
     export OMARCHY_SL7_MODULES_DIR=$tmp/modules
     export OMARCHY_SL7_SYSFS=$g/sys
@@ -165,6 +165,7 @@ gate_case() {
     # shellcheck disable=SC1091
     source "$tmp/gate.sh"
   )
+  gate_out=$got
   got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
   if [[ $got == "$want" ]]; then
     echo "ok   $name"
@@ -194,6 +195,19 @@ gate_case "ir gate: vd55g0 at the reviewed source, refused-session file: extra W
 gate_case "ir gate: linux-sl7 with the overlay flags: INFO only" 7.2.15-sl7 OZSI "" "INFO"
 GATE_SRC=0123456789ABCDEF0123456
 gate_case "ir gate: vd55g0 at another source: WARN" 7.3.6-29-omarchy OZSI "" "WARN"
+if [[ $gate_out == *"IR emitter limits unverified"* ]]; then
+  echo "ok   ir gate: unreviewed vd55g0 under the overlay says the emitter limits are unverified"
+else
+  echo "FAIL ir gate: unreviewed vd55g0 under the overlay: $gate_out" >&2
+  failures=$((failures + 1))
+fi
+gate_case "ir gate: vd55g0 at another source, no overlay: WARN" 7.3.6-29-omarchy ZSI "" "WARN"
+if [[ $gate_out != *"IR emitter limits unverified"* && $gate_out == *"not a source sl7-ir-bridge trusts"* ]]; then
+  echo "ok   ir gate: unreviewed vd55g0 without the overlay keeps the bridge wording"
+else
+  echo "FAIL ir gate: unreviewed vd55g0 without the overlay: $gate_out" >&2
+  failures=$((failures + 1))
+fi
 GATE_SRC=
 gate_case "ir gate: vd55g0 without a srcversion: WARN" 7.3.6-29-omarchy OZSI "" "WARN"
 gate_case "ir gate: overlay tree, nothing bound, no sensor: WARN" 7.3.6-29-omarchy OI "" "WARN"
@@ -216,17 +230,23 @@ else
   echo "FAIL ir gate: stderr with no marker: $gate_err" >&2
   failures=$((failures + 1))
 fi
-# The doctor's list of reviewed vd55g0 sources is the bridge's.
+# One list of reviewed vd55g0 sources: sl7-ir-bridge's (which lights the
+# emitter), the doctor's, and update-uki-dtbs' (which applies the overlay that
+# wires the emitter to the strobe only for kernels with one of them).
 bridge_h=$here/../../sl7-ir-bridge/ir_trust.h
 if [[ -f $bridge_h ]]; then
   want_src=$(sed -n 's/^#define IR_VD55G0_TRUSTED_SRCVERSIONS "\(.*\)"$/\1/p' "$bridge_h")
   got_src=$(sed -n 's/^ig_vd55g0_trusted="\(.*\)"$/\1/p' "$doctor")
-  if [[ -n $want_src && $got_src == "$want_src" ]]; then
-    echo "ok   ir gate: the doctor's reviewed vd55g0 sources are sl7-ir-bridge's"
+  uud_src=$(sed -n 's/^vd55g0_reviewed_srcversions="\(.*\)"$/\1/p' "$here/../update-uki-dtbs")
+  if [[ -n $want_src && $got_src == "$want_src" && $uud_src == "$want_src" ]]; then
+    echo "ok   ir gate: the doctor's and update-uki-dtbs' reviewed vd55g0 sources are sl7-ir-bridge's"
   else
-    echo "FAIL ir gate: doctor lists '$got_src', sl7-ir-bridge '$want_src'" >&2
+    echo "FAIL ir gate: doctor lists '$got_src', update-uki-dtbs '$uud_src', sl7-ir-bridge '$want_src'" >&2
     failures=$((failures + 1))
   fi
+else
+  echo "FAIL ir gate: $bridge_h not found" >&2
+  failures=$((failures + 1))
 fi
 
 # ---- boot-backend block: Limine required (Omarchy 4.6 omarchy-boot-backend) ----

@@ -197,7 +197,7 @@ other one's tree has no touchpad or touchscreen. So, while both are installed:
 
 **The cameras on `linux-omarchy`: `omarchy-sl7-dtbs`.** Omarchy's romulus13 tree
 (linux-omarchy-dtbs 7.3-106) has no IR camera node, leaves CCI0 disabled and clocks the
-front camera at 19.2 MHz. Its kernel (7.3.6-29 and later) already has what the SL7 needs
+front camera at 19.2 MHz. Its kernel (7.3.6-26 and later) already has what the SL7 needs
 in the drivers: `vd55g0` with the strobe limits of Omarchy patch 3006 (manual exposure of
 at most 100 lines and a frame of at least 1750 while the strobe is on, the same timing as
 Windows) and the 12 MHz `ov02c10` mode of patch 3005. `omarchy-sl7-dtbs` is a device tree
@@ -214,7 +214,12 @@ an unchanged romulus15 to `/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom`
 names that directory in the `linux-omarchy` copy of `uki.conf`. So the overlay follows
 `linux-omarchy-dtbs` as it updates, `linux-sl7`'s trees and UKI are untouched, and if the
 overlay does not apply or the result does not check out, it says so and the
-`linux-omarchy` UKI gets the stock trees (no IR camera, nothing else lost). Without
+`linux-omarchy` UKI gets the stock trees (no IR camera, nothing else lost). The overlay
+wires the IR emitter to the sensor's strobe, and the sensor's subdevice is open to the
+seat user, so it is applied only when every installed `linux-omarchy` has a `vd55g0.ko`
+whose srcversion is in the reviewed list (the one `sl7-ir-bridge` uses; a test keeps the
+copies in step): a `vd55g0` without patch 3006 (7.3.6-25 and older) strobes with no limit.
+`omarchy-sl7-dtbs` also depends on `linux-omarchy>=7.3.6-26`. Without
 `linux-sl7` (after a cut-over) it writes the overlaid directory into `uki.conf` itself,
 after Omarchy's writer. Removing the package removes the overlaid trees at the next image
 build. Installing or removing it does not rebuild the UKIs: run `sudo limine-mkinitcpio`.
@@ -314,7 +319,8 @@ front camera at about 19 fps.
 
    The limine-mkinitcpio output names the overlay (`romulus13 for linux-omarchy with the
    omarchy-sl7-dtbs overlay (7.3-106.1)`). A line saying the overlay does not apply or does
-   not check out means `linux-omarchy` keeps the stock trees: stop and keep that output.
+   not check out, or that linux-omarchy's `vd55g0` is not a reviewed source, means
+   `linux-omarchy` keeps the stock trees: stop and keep that output.
 2. Still on `linux-sl7`: `sudo sl7-doctor > ~/cam-1-doctor.txt; grep -E 'kernel trial|IR|vd55g' ~/cam-1-doctor.txt`.
    The `kernel trial` lines are PASS (INFO for the overlay), and face unlock on
    `linux-sl7` works as before (`sudo -k; sudo true`).

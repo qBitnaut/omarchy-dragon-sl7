@@ -15,7 +15,7 @@
 #define IR_MIN_SAFETY_REV 1
 
 /* linux-omarchy's own vd55g0 driver, by source. Omarchy patch 3006 (in
- * linux-omarchy from 7.3.6-29) holds the strobe to Windows' timing while
+ * linux-omarchy from 7.3.6-26) holds the strobe to Windows' timing while
  * led_mode is on: exposure manual and at most 100 lines, frame at least 1750
  * lines, limits first and strobe last at stream start and mid-stream. Every
  * entry below is the srcversion (modinfo -F srcversion, the MD4 of the

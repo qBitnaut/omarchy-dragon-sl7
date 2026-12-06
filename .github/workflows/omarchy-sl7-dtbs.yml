@@ -84,7 +84,9 @@ jobs:
             echo "the package must not conflict with, provide or replace linux-sl7 or linux-omarchy-dtbs" >&2
             exit 1
           fi
-          grep -qx 'depend = linux-omarchy-dtbs' x/.PKGINFO
+          grep -qx 'depend = linux-omarchy-dtbs>=7.3-106' x/.PKGINFO
+          # A linux-omarchy whose vd55g0 limits the strobe (patch 3006).
+          grep -qx 'depend = linux-omarchy>=7.3.6-26' x/.PKGINFO
           if grep -q '^install' x/.PKGINFO; then
             echo "the package must not have an install script" >&2
             exit 1
