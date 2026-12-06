@@ -53,6 +53,8 @@ run_case() {
     export OMARCHY_SL7_MODULES_DIR=$tmp/modules
     export OMARCHY_SL7_DT_MARKER=$marker
     export OMARCHY_SL7_PACMAN=$tmp/pacman
+    export OMARCHY_SL7_OMARCHY_UKI_CONFIG=$tmp/om-copy.conf
+    export OMARCHY_SL7_OVERLAID_DTB_DIR=/overlaid
     # shellcheck disable=SC1091
     source "$tmp/block.sh"
   )
@@ -83,9 +85,27 @@ run_case "stock kernel, marker, romulus13 in DeviceTreeAuto= unowned: PASS then 
 " "PASS WARN"
 run_case "kernel trial: linux-omarchy without the marker, linux-sl7 installed: WARN" \
   7.3.6-omarchy "$tmp/absent" "" "WARN"
+printf 'DeviceTreeAuto=/overlaid/x1e80100-microsoft-romulus13.dtb /overlaid/x1e80100-microsoft-romulus15.dtb\n' >"$tmp/om-copy.conf"
+run_case "trial with the overlay: the linux-omarchy copy is checked, overlaid trees are expected: PASS" \
+  7.3.6-omarchy "$tmp/marker" "DeviceTreeAuto=/boot/x1e80100-microsoft-romulus13.dtb
+" "PASS"
+printf 'DeviceTreeAuto=/boot/x1e80100-microsoft-romulus13.dtb\n' >"$tmp/om-copy.conf"
+run_case "trial with the overlay: an unowned tree outside the overlaid directory in the copy: PASS then WARN" \
+  7.3.6-omarchy "$tmp/marker" "DeviceTreeAuto=/ours/x1e80100-microsoft-romulus13.dtb
+" "PASS WARN"
+rm -f "$tmp/om-copy.conf"
 mv "$tmp/modules/7.2.15-sl7" "$tmp/sl7-away"
 run_case "stock kernel without the marker and without linux-sl7 fails" \
   7.3.6-omarchy "$tmp/absent" "" "FAIL"
+run_case "after the cut-over: marker, uki.conf names the overlaid trees: PASS" \
+  7.3.6-omarchy "$tmp/marker" "DeviceTree=/overlaid/x1e80100-microsoft-romulus13.dtb
+DeviceTreeAuto=/overlaid/x1e80100-microsoft-romulus13.dtb /overlaid/x1e80100-microsoft-romulus15.dtb
+" "PASS"
+printf 'DeviceTreeAuto=/overlaid/x1e80100-microsoft-romulus13.dtb\n' >"$tmp/om-copy.conf"
+run_case "after the cut-over: a stale copy is not what is checked: PASS then WARN" \
+  7.3.6-omarchy "$tmp/marker" "DeviceTreeAuto=/boot/x1e80100-microsoft-romulus13.dtb
+" "PASS WARN"
+rm -f "$tmp/om-copy.conf"
 mv "$tmp/sl7-away" "$tmp/modules/7.2.15-sl7"
 run_case "unknown kernel without the marker fails" \
   7.3.6-other "$tmp/absent" "" "FAIL"
@@ -99,7 +119,9 @@ fi
 
 # gate_case <name> <kernel> <flags> <rev> <want>
 # flags (letters): V camera variant marker, B vd55g bound at *-0010, S sensor
-# subdev present, I bridge installed, U untrusted file
+# subdev present, I bridge installed, U untrusted file, O the running tree has
+# the IR sensor of omarchy-sl7-dtbs' overlay (st,vd55g0), Z vd55g0 bound at
+# *-0010 with the srcversion in $GATE_SRC (none when empty)
 gate_case() {
   local name=$1 kernel_name=$2 flags=$3 rev=$4 want=$5 got g=$tmp/g
   rm -rf "$g"
@@ -107,6 +129,14 @@ gate_case() {
   echo ov02c10 >"$g/v4l/v4l-subdev2/name"
   if [[ $flags == *V* ]]; then printf '1.0-1+camera-dkms\0' >"$g/marker"; else printf '1.0-1\0' >"$g/marker"; fi
   [[ $flags == *B* ]] && mkdir -p "$g/sys/bus/i2c/drivers/vd55g/0-0010"
+  if [[ $flags == *O* ]]; then
+    mkdir -p "$g/dt/soc@0/cci@ac15000/i2c-bus@0/camera@10"
+    printf 'st,vd55g0\0' >"$g/dt/soc@0/cci@ac15000/i2c-bus@0/camera@10/compatible"
+  fi
+  if [[ $flags == *Z* ]]; then
+    mkdir -p "$g/sys/bus/i2c/drivers/vd55g0/0-0010" "$g/sys/module/vd55g0"
+    [[ -n ${GATE_SRC:-} ]] && printf '%s\n' "$GATE_SRC" >"$g/sys/module/vd55g0/srcversion"
+  fi
   if [[ -n $rev ]]; then
     mkdir -p "$g/sys/module/vd55g/parameters"
     printf '%s\n' "$rev" >"$g/sys/module/vd55g/parameters/omarchy_sl7_ir_safety"
@@ -123,7 +153,7 @@ gate_case() {
   got=$(
     pass() { echo "PASS"; }
     fail() { echo "FAIL"; }
-    warn() { echo "WARN"; }
+    warn() { echo "WARN $*"; }
     kernel=$kernel_name
     export OMARCHY_SL7_MODULES_DIR=$tmp/modules
     export OMARCHY_SL7_SYSFS=$g/sys
@@ -131,9 +161,11 @@ gate_case() {
     export OMARCHY_SL7_DT_MARKER=$g/marker
     export SL7_IR_BRIDGE_BIN=$g/bridge
     export SL7_IR_BRIDGE_UNTRUSTED=$g/untrusted
+    export OMARCHY_SL7_DT_BASE=$g/dt
     # shellcheck disable=SC1091
     source "$tmp/gate.sh"
   )
+  gate_out=$got
   got=$(awk '{print $1}' <<<"$got" | tr '\n' ' ' | sed 's/ $//')
   if [[ $got == "$want" ]]; then
     echo "ok   $name"
@@ -157,6 +189,65 @@ gate_case "ir gate: refused-session file without the bridge: ignored" 7.3.6-omar
 gate_case "ir gate: no variant, no sensor, bridge installed: silent" 7.3.6-omarchy I "" ""
 gate_case "ir gate: nothing relevant: silent" 7.3.6-omarchy "" "" ""
 gate_case "ir gate: variant, bound, no bridge: driver check only" 7.3.6-omarchy VB 1 "PASS"
+GATE_SRC=D8D774DA3503A5F69364596
+gate_case "ir gate: overlay tree, vd55g0 at the reviewed source: PASS" 7.3.6-29-omarchy OZSI "" "PASS"
+gate_case "ir gate: vd55g0 at the reviewed source, refused-session file: extra WARN" 7.3.6-29-omarchy OZSIU "" "PASS WARN"
+gate_case "ir gate: linux-sl7 with the overlay flags: INFO only" 7.2.15-sl7 OZSI "" "INFO"
+GATE_SRC=0123456789ABCDEF0123456
+gate_case "ir gate: vd55g0 at another source: WARN" 7.3.6-29-omarchy OZSI "" "WARN"
+if [[ $gate_out == *"IR emitter limits unverified"* ]]; then
+  echo "ok   ir gate: unreviewed vd55g0 under the overlay says the emitter limits are unverified"
+else
+  echo "FAIL ir gate: unreviewed vd55g0 under the overlay: $gate_out" >&2
+  failures=$((failures + 1))
+fi
+gate_case "ir gate: vd55g0 at another source, no overlay: WARN" 7.3.6-29-omarchy ZSI "" "WARN"
+if [[ $gate_out != *"IR emitter limits unverified"* && $gate_out == *"not a source sl7-ir-bridge trusts"* ]]; then
+  echo "ok   ir gate: unreviewed vd55g0 without the overlay keeps the bridge wording"
+else
+  echo "FAIL ir gate: unreviewed vd55g0 without the overlay: $gate_out" >&2
+  failures=$((failures + 1))
+fi
+GATE_SRC=
+gate_case "ir gate: vd55g0 without a srcversion: WARN" 7.3.6-29-omarchy OZSI "" "WARN"
+gate_case "ir gate: overlay tree, nothing bound, no sensor: WARN" 7.3.6-29-omarchy OI "" "WARN"
+gate_case "ir gate: the DKMS revision does not make vd55g0 trusted" 7.3.6-29-omarchy OZSI 1 "WARN"
+# Stock trees have no marker and no IR node: nothing on stderr (a missing
+# file read once printed "No such file or directory").
+gate_err=$(
+  pass() { :; }
+  fail() { :; }
+  warn() { :; }
+  kernel=7.3.6-29-omarchy
+  export OMARCHY_SL7_MODULES_DIR=$tmp/modules OMARCHY_SL7_SYSFS=$tmp/nosys OMARCHY_SL7_V4L_SYSFS=$tmp/nov4l \
+    OMARCHY_SL7_DT_MARKER=$tmp/absent OMARCHY_SL7_DT_BASE=$tmp/nodt SL7_IR_BRIDGE_BIN=$tmp/absent
+  # shellcheck disable=SC1091
+  source "$tmp/gate.sh" 2>&1 >/dev/null
+)
+if [[ -z $gate_err ]]; then
+  echo "ok   ir gate: no marker, no IR node: nothing on stderr"
+else
+  echo "FAIL ir gate: stderr with no marker: $gate_err" >&2
+  failures=$((failures + 1))
+fi
+# One list of reviewed vd55g0 sources: sl7-ir-bridge's (which lights the
+# emitter), the doctor's, and update-uki-dtbs' (which applies the overlay that
+# wires the emitter to the strobe only for kernels with one of them).
+bridge_h=$here/../../sl7-ir-bridge/ir_trust.h
+if [[ -f $bridge_h ]]; then
+  want_src=$(sed -n 's/^#define IR_VD55G0_TRUSTED_SRCVERSIONS "\(.*\)"$/\1/p' "$bridge_h")
+  got_src=$(sed -n 's/^ig_vd55g0_trusted="\(.*\)"$/\1/p' "$doctor")
+  uud_src=$(sed -n 's/^vd55g0_reviewed_srcversions="\(.*\)"$/\1/p' "$here/../update-uki-dtbs")
+  if [[ -n $want_src && $got_src == "$want_src" && $uud_src == "$want_src" ]]; then
+    echo "ok   ir gate: the doctor's and update-uki-dtbs' reviewed vd55g0 sources are sl7-ir-bridge's"
+  else
+    echo "FAIL ir gate: doctor lists '$got_src', update-uki-dtbs '$uud_src', sl7-ir-bridge '$want_src'" >&2
+    failures=$((failures + 1))
+  fi
+else
+  echo "FAIL ir gate: $bridge_h not found" >&2
+  failures=$((failures + 1))
+fi
 
 # ---- boot-backend block: Limine required (Omarchy 4.6 omarchy-boot-backend) ----
 sed -n '/^# BEGIN boot-backend$/,/^# END boot-backend$/p' "$doctor" >"$tmp/boot.sh"
@@ -381,7 +472,8 @@ trial_case() {
     export OMARCHY_SL7_MODULES_DIR=$k/mods OMARCHY_SL7_BOOT_ROOT=$k/boot \
       OMARCHY_SL7_BOOT_DTB_DIR=$k/sl7 OMARCHY_SL7_OMARCHY_DTB_DIR=$k/om \
       OMARCHY_SL7_OMARCHY_UKI_CONFIG=$k/etc/om.conf OMARCHY_SL7_PROC_CMDLINE=$k/cmdline \
-      OMARCHY_SL7_DT_BASE=$k/dt
+      OMARCHY_SL7_DT_BASE=$k/dt OMARCHY_SL7_DT_OVERLAY=$k/overlay.dtbo OMARCHY_SL7_OVERLAID_DTB_DIR=$k/ov
+    uki_config=$k/etc/uki.conf
     # shellcheck disable=SC1091
     source "$tmp/trial.sh"
   )
@@ -422,6 +514,39 @@ mv "$k/boot" "$k/boot.away"
 trial_case "kernel-trial: an ESP this user cannot read is INFO, not WARN" \
   7.3.7-33-sl7-ARCH "INFO INFO INFO PASS"
 mv "$k/boot.away" "$k/boot"
+# With omarchy-sl7-dtbs: linux-omarchy's UKI and the copy must have the
+# overlaid romulus13.
+mkdir -p "$k/ov"
+echo overlay >"$k/overlay.dtbo"
+echo overlaid-tree >"$k/ov/$r13"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/ov/$r13" ".dtbauto=$k/ov/$r13"
+printf 'DeviceTreeAuto=%s %s\n' "$k/ov/$r13" "$k/ov/x1e80100-microsoft-romulus15.dtb" >"$k/etc/om.conf"
+trial_case "kernel-trial: overlay: the linux-omarchy UKI and the copy carry the overlaid tree" \
+  7.3.7-33-sl7-ARCH "INFO INFO PASS PASS PASS"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/om/$r13" ".dtbauto=$k/om/$r13"
+printf 'DeviceTreeAuto=%s\n' "$k/om/$r13" >"$k/etc/om.conf"
+trial_case "kernel-trial: overlay installed, UKI and copy still on the stock tree: two WARN" \
+  7.3.7-33-sl7-ARCH "INFO INFO PASS WARN WARN"
+rm -f "$k/ov/$r13"
+trial_case "kernel-trial: overlay installed but not applied: WARN, the stock tree is what is expected" \
+  7.3.7-33-sl7-ARCH "INFO WARN PASS PASS PASS"
+# After the cut-over (no linux-sl7): uki.conf itself names the overlaid tree.
+echo overlaid-tree >"$k/ov/$r13"
+mv "$k/mods/7.3.7-33-sl7-ARCH" "$k/sl7-away"
+mkpe "$k/boot/EFI/Linux/mid_linux-omarchy.efi" ".dtb=$k/ov/$r13" ".dtbauto=$k/ov/$r13"
+printf '[UKI]\nDeviceTreeAuto=%s\n' "$k/ov/$r13" >"$k/etc/uki.conf"
+echo "root=/dev/x iommu.passthrough=0 quiet" >"$k/cmdline"
+printf 'qcom,geni-qspi\0' >"$k/dt/soc@0/spi@a/compatible"
+trial_case "kernel-trial: after the cut-over, the overlay in uki.conf and the UKI" \
+  7.3.6-29-omarchy "INFO INFO PASS PASS PASS PASS"
+printf '[UKI]\nDeviceTreeAuto=%s\n' "$k/om/$r13" >"$k/etc/uki.conf"
+trial_case "kernel-trial: after the cut-over, uki.conf without the overlay warns" \
+  7.3.6-29-omarchy "INFO INFO PASS WARN PASS PASS"
+rm -rf "$k/ov" "$k/overlay.dtbo"
+trial_case "kernel-trial: after the cut-over without omarchy-sl7-dtbs: running checks only" \
+  7.3.6-29-omarchy "INFO PASS PASS"
+rm -f "$k/dt/soc@0/spi@a/compatible"
+mv "$k/sl7-away" "$k/mods/7.3.7-33-sl7-ARCH"
 rm -rf "$k/mods/7.3.6-29-omarchy"
 trial_case "kernel-trial: without linux-omarchy the block is silent" 7.3.7-33-sl7-ARCH ""
 

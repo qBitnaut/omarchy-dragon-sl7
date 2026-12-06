@@ -1,158 +1,128 @@
 # omarchy-sl7-dtbs
 
-The Surface Laptop 7 device trees (`romulus13`, `romulus15`) for **Omarchy's own
-kernel** (`linux-omarchy`), instead of the trees `linux-sl7` ships. This is the DTB
-package of the convergence plan that gets the laptop onto stock Omarchy.
+The Surface Laptop 7 cameras on **Omarchy's own kernel** (`linux-omarchy`): a device
+tree overlay for `linux-omarchy-dtbs`' 13.8 inch tree (`romulus13`) that adds the IR
+camera, for face unlock, and clocks the front camera from its own 12 MHz oscillator, for
+30 fps instead of about 19.
 
-**It is opt-in and inert.** No package in this repository depends on it, recommends it
-or installs it, and `scripts/fast-check.sh` fails if one ever refers to it. Publishing
-it to the `omarchy-sl7` repository changes nothing on an installed laptop:
+**It installs next to `linux-sl7` and `linux-omarchy-dtbs`.** It ships two files and
+nothing else, no hook, no script, no unit, no install scriptlet:
 
-- `pacman -Syu` never picks it up (no `replaces`, no other package needs it);
-- `pacman -S omarchy-sl7-dtbs` on a `linux-sl7` laptop asks to remove `linux-sl7`
-  (`conflicts`), and the default answer is no;
-- the package contains four `.dtb` files (two sets of two) and nothing else: no hook, no script, no unit,
-  no install scriptlet, and no touch of `/etc/kernel/uki.conf`.
+- `/usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtbo`, the compiled
+  overlay (with symbols, `dtc -@`);
+- `/usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtso`, its source.
 
-Do not install it on a laptop that runs `linux-sl7`. Installing it is the device-tree
-step of the cut-over to Omarchy's kernel, together with `linux-omarchy`,
-`linux-omarchy-headers` and `linux-omarchy-v4l2loopback`, in one pacman transaction.
+No package in this repository depends on it, and `scripts/fast-check.sh` fails if one
+ever does (an `optdepends` of `omarchy-surface-sl7` names it). `pacman -Syu` never picks
+it up by itself.
 
-## What it ships
+## How the overlay reaches the UKI
 
-Two sets of trees, always, with the same file names (`x1e80100-microsoft-romulus13.dtb`
-and `...romulus15.dtb`):
+`update-uki-dtbs` of `omarchy-surface-sl7` (0.1.0-74 or later, a dependency) runs from
+the boot pre-hook before every image build. When this package is installed it applies
+the overlay with `fdtoverlay` to `/boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb`,
+checks the result with `fdtget` (the IR sensor is `st,vd55g0`, it and the front camera
+share the camera indicator's phandle, the marker is there), and writes it, with an
+unchanged `romulus15`, to `/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom/`. That
+directory goes into the UKI configuration of `linux-omarchy` only: the per-kernel copy
+of `uki.conf` while `linux-sl7` is installed, `uki.conf` itself after the cut-over.
+`linux-sl7`'s trees and UKI are never touched.
 
-- `/boot/dtbs/linux-omarchy/qcom/`: the default trees. That is the first directory
-  Omarchy's own `omarchy-update-qualcomm-device-trees` looks in, so Omarchy's UKI hook
-  writes `DeviceTree=` and `DeviceTreeAuto=` for these trees and no hook of ours is
-  needed.
-- `/boot/dtbs/omarchy-sl7-camera/qcom/`: the camera-modules variant (see below). Nothing
-  reads it: Omarchy's writer only scans the first directory, unless pointed at this
-  one with `OMARCHY_QUALCOMM_DTB_DIR`. The name must never start with `linux-omarchy`,
-  or the writer's fallback glob could pick it.
+So the overlay follows `linux-omarchy-dtbs`: a new Omarchy tree gets the overlay at the
+next image build, with no pin and no rebuild of this package. If the overlay stops
+applying, or the result does not check out, `update-uki-dtbs` says so and `linux-omarchy`
+gets Omarchy's stock trees: no IR camera, nothing else lost. Removing this package
+removes the overlaid trees at the next image build.
 
-The package is `provides=(linux-omarchy-dtbs=7.3-83)` and
-`conflicts=(linux-omarchy-dtbs linux-sl7)`. Its version is `7.3-<Omarchy pkgrel>.<ours>`,
-so a version gate on `pacman -Q linux-omarchy-dtbs` (Omarchy migrations compare it
-with `7.3-75` and the like) still passes. The `linux-sl7` conflict enforces the
-one-kernel invariant: one global `/etc/kernel/uki.conf` feeds every kernel's UKI, and
-no tree serves both kernels.
+Installing, upgrading or removing this package does not rebuild the UKIs by itself
+(nothing under `/boot` changes): run `sudo limine-mkinitcpio` afterwards.
 
-## How it is built
+## What the overlay adds
 
-Like Omarchy's `linux-omarchy-dtbs`: from the device tree sources that
-`linux-omarchy-headers` ships, with the headers' `dtc`, as `gcc -E` plus `dtc -@`.
+Same hardware description as linux-sl7's own tree (its patches 0044, 0100, 0102), in the
+bindings of Omarchy's drivers:
 
-1. Omarchy's own patches for these trees, fetched by raw URL from a pinned
-   `omacom/omarchy-pkgs` commit (`_omarchy_pkgs` in the PKGBUILD) and checked by
-   b2sum: `0001 0007 0029-0031 0063-0069 0071`. They give the touchpad and
-   touchscreen (QSPI), Iris, the front camera with its privacy LED, the DMICs, PCIe3 on
-   the 15 inch only, the charge limit, and the 15 inch Wi-Fi rfkill. A patch the
-   kernel's sources already hold is skipped, as in Omarchy's recipe.
-2. Ours, `sl7-000N-*.patch`, at `--fuzz=0`:
+- **The IR camera**, an ST VD55G0 (ACPI CAMI, MSHW0472) on CCI0 master 0 at `0x10`, one
+  data lane on CSIPHY0: `compatible = "st,vd55g0"`, reset on gpio109, MCLK0 (gpio96) at
+  19.2 MHz, rails LDO2_M 1.2 V, LDO4_M 1.8 V and LDO6_M 1.8 V of PM8010, all pinned (min =
+  max; VANA is 1.8 V on this module, never ST's 2.8 V), 402 MHz link (the only one
+  `vd55g0` runs). CCI0 is enabled and the CSIPHY0 endpoint linked.
+- **`st,leds = <1>`**: the IR emitter is lit by the sensor's GPIO 1 strobe, as Windows
+  does it (register `0x0468 = 0x02`), with no flash driver in between. `&pm8550_flash`
+  stays disabled.
+- **The camera indicator** as the IR camera's `privacy` LED as well as the front
+  camera's, so a face scan is visible.
+- **The front camera's 12 MHz oscillator** (a fixed clock) with the 250 MHz link: 30 fps.
+- **The marker** `omarchy-sl7,dtbs-version` (this package's version) on the root node,
+  which `sl7-doctor` reads.
 
-| Patch | What | Trees |
-|---|---|---|
-| `sl7-0001` | Root property `omarchy-sl7,dtbs-version`, the package version | both |
-| `sl7-0002` | PLD firmware power telemetry node (`qcom,x1e80100-pld-power`, linux-sl7 0083) | both |
-| `sl7-0003` | IR camera node, dormant (see below), with its rails, pins and privacy LED | 13 only |
-| `sl7-0004` | Camera-modules variant, opt-in (see below) | 13 only |
+Omarchy's QSPI nodes (`qcom,geni-qspi`, the touchpad and touchscreen on Omarchy's kernel)
+are not touched; `check-dtbs.sh` fails if linux-sl7's `qcom,geni-spi-qspi` appears.
 
-Only the two Surface Laptop 7 trees are built. The other Snapdragon trees of
-`linux-omarchy-dtbs` are not needed on this laptop and are not shipped, which is why the
-package conflicts with it.
+Left out: the PLD power telemetry node (linux-sl7 0083), whose driver is a linux-sl7
+kernel patch that `linux-omarchy` does not carry, and anything on the 15 inch
+(`romulus15`), whose IR wiring is not verified.
 
-### Binding mismatches with linux-sl7, reconciled
+## IR emitter safety
 
-linux-sl7 binds its QSPI controllers as `qcom,geni-spi-qspi` with GPI protocol
-`QCOM_GPI_QSPI` = 4 (its carried spi-hid series). Omarchy's kernel binds
-`qcom,geni-qspi` with `QCOM_GPI_QSPI` = 9. This package carries none of linux-sl7's
-touchpad or touchscreen patches (0016, 0017): the QSPI nodes come from Omarchy's
-`0063`, `0064`, `0029` and `0001`, which use Omarchy's binding, and
-`check-dtbs.sh` fails if `qcom,geni-spi-qspi` appears in a shipped tree.
+The earlier builds of this package (7.3-83.x, full trees) never carried `st,leds` or an
+`st,vd55g*` compatible, because `linux-omarchy`'s `vd55g0` then drove the strobe with no
+limit on exposure. That changed in `linux-omarchy` 7.3.6-26: Omarchy patch 3006 holds the
+strobe to Windows' timing while it is on (manual exposure of at most 100 lines, a frame of
+at least 1750, limits written before the strobe at stream start and mid-stream), tested by
+its author on a Surface Laptop 7 15". The overlay relies on that:
 
-## IR emitter safety (decision D1)
+- `sl7-ir-bridge` (0.1.0-13 or later) lights the emitter on `linux-omarchy` only when the
+  sensor is bound to `vd55g0` whose `/sys/module/vd55g0/srcversion` is one it was reviewed
+  against; any other driver or source, and it refuses the session (password only). See its
+  README.
+- A `vd55g0` built without patch 3006 (`linux-omarchy` 7.3.6-25 and older) would strobe
+  without the limits, for the bridge or for any process that can open the sensor. So the
+  package depends on `linux-omarchy>=7.3.6-26`, and `update-uki-dtbs` applies the overlay
+  only when every installed `linux-omarchy` has a `vd55g0.ko` whose srcversion
+  (`modinfo -F srcversion`) is in the reviewed list, the bridge's; otherwise that kernel's
+  UKI gets the stock trees and no strobe wiring. A test keeps the lists of the bridge,
+  `sl7-doctor` and `update-uki-dtbs` in step.
+- Any process that can open the sensor's V4L2 subdevice can set its flash LED mode, as on
+  `linux-sl7`; the driver's limits apply to it too.
+- `check-dtbs.sh` checks `st,leds` is set once, to 1, on the IR sensor, and that
+  `&pm8550_flash` stays disabled.
 
-The vd55g0 driver in Omarchy's kernel has none of linux-sl7's illuminator lockout. It
-would drive a strobe from the `st,leds` property of the ST binding. So in every tree
-this package ships:
+## The front camera and CAMSS
 
-- there is no `st,leds` property, and no `st,vd55g0` or `st,vd55g1` compatible;
-- the IR sensor (13 inch, ACPI CAMI / MSHW0472, CCI0 `0x10`, CSIPHY0 one lane) has
-  the private compatible `omarchy-sl7,vd55g0-ir`, with no `st,vd55g0` fallback, so
-  Omarchy's vd55g0 can never bind it;
-- its strobe output is the private property `omarchy-sl7,strobe-gpio = <1>` (sensor
-  GPIO 1), read only by our own vd55g module (PR-4a), behind that module's gate;
-- there is no link to a flash LED, and `&pm8550_flash` is never enabled;
-- the camera indicator is the sensor's `privacy` LED, as for the front camera.
+CAMSS creates the camera links and device nodes only once **every** sensor it lists has
+bound. With the overlay, CAMSS lists the IR sensor, so if `vd55g0` cannot bind it (driver
+missing, probe failure, firmware patch failure), the front camera does not appear either.
+`sl7-doctor` warns when the tree describes the IR sensor but nothing is bound. Removing
+the package (and rebuilding the UKIs) is the way back.
 
-`scripts/check-dtbs.sh` (run in CI on the built trees, both variants) enforces this on
-the raw blob and on the decompiled tree, and `scripts/fast-check.sh` rejects a patch
-that adds `st,leds`.
-
-Binding contract for the module that binds the node (PR-4a): compatible
-`omarchy-sl7,vd55g0-ir` alone; supplies `vcore`, `vddio`, `vana`; `reset-gpios`;
-`clocks` (MCLK0, 19.2 MHz); one data lane, 378 MHz link; `leds`/`led-names = "privacy"`;
-`omarchy-sl7,strobe-gpio`.
-
-## Default build and the camera-modules variant
-
-CAMSS creates the sensor links and the sensor device nodes only once **every** sensor it
-lists has bound (`camss_subdev_notifier_complete`). A listed IR sensor with no driver
-would therefore also stop the working front camera from appearing. And Omarchy's
-`ov02c10` accepts only a 19.2 MHz clock and a 400 MHz link, so the 12 MHz front camera
-clock that gives 30 fps instead of 18.8 needs our module. So the DTB cannot enable the
-IR camera or the 12 MHz clock on its own:
-
-- **Default build (what CI publishes).** The IR sensor is described but dormant: CCI0
-  stays disabled as in `hamoa.dtsi`, and the CSIPHY0 endpoint is `status = "disabled"`.
-  The front camera is exactly Omarchy's (19.2 MHz). Behaviour is Omarchy's, plus the
-  marker property and the PLD node, which no stock driver binds.
-- **Camera-modules variant**, installed to `/boot/dtbs/omarchy-sl7-camera/qcom/` by
-  the same package (built from the same sources, with `sl7-0004` added), for use with
-  `omarchy-sl7-camera-dkms` once it exists: enables CCI0 and the CSIPHY0 endpoint, and
-  clocks the front camera from a 12 MHz fixed clock with the 250 MHz link
-  (linux-sl7 0100). The marker reads `<version>+camera-dkms`. PR-4a is where something
-  starts to select it, together with a dependency on the modules. Never point the UKI
-  at the variant without them. The two 15 inch trees differ only in the marker.
+`omarchy-sl7-camera-dkms` blacklists `vd55g0`, so this package conflicts with it.
 
 ## Checks
 
-- `scripts/fast-check.sh`: trailing whitespace, no patch adds `st,leds`, patch list and
-  PKGBUILD agree, the conflicts are there, and no other package refers to this one
-  (bar `sl7-doctor` and its provenance test, which only read the name).
-- `scripts/check-dtbs.sh <dtb-dir> [default|camera-dkms]`: on each installed set, with
-  `dtc` and `fdtget`: no `st,leds`, no `st,vd55g*`, no linux-sl7 QSPI compatible, the
-  marker, the PLD node, the IR node and its private compatible (13 inch only), the
-  camera defaults of the variant.
-- `scripts/ci-build.sh`: the container build that CI runs. It builds the
-  package against the current edge `linux-omarchy-headers`, runs the check on both
-  installed sets, checks that the two 15 inch trees differ only in the marker, and writes a decompiled diff against Omarchy's own `romulus13` and
-  `romulus15` trees into the job summary.
+- `scripts/fast-check.sh`: trailing whitespace; the overlay sets `st,leds` once, to 1, on
+  the `st,vd55g0` node and does not touch `&pm8550_flash`; the version placeholder and the
+  b2sum; no `provides`, `replaces` or `conflicts` on `linux-sl7` or `linux-omarchy-dtbs`,
+  no install script; no other package refers to this one (bar the listed readers).
+- `scripts/check-dtbs.sh <overlay.dtbo> <romulus13.dtb> [label]`: applies the overlay as
+  `update-uki-dtbs` does and checks the merged tree: the IR sensor and its properties,
+  rails, LED phandle, CCI0, CSIPHY0 both ways, the 12 MHz clock and 250 MHz link, the
+  flash disabled, the QSPI binding, the marker, and that nothing of Omarchy's tree is
+  removed or changed but the few properties the overlay replaces.
+- `scripts/ci-build.sh`: the container build that CI runs. It builds the package against
+  `linux-omarchy-headers` (edge), then runs `check-dtbs.sh` against `linux-omarchy-dtbs`
+  from Omarchy's **stable and edge** channels, and puts the decompiled diffs in the job
+  summary.
 
 ## Updating
 
-Omarchy re-patches its trees often. To move the pin: set `_omarchy_pkgs` to the new
-`omacom/omarchy-pkgs` commit, `_omarchy_rel` to its `linux-omarchy-dtbs` pkgrel, reset
-our revision (`pkgrel=<_omarchy_rel>.1`), and refresh the b2sums. A patch that no longer
-applies at `--fuzz=0` stops the build, which is the point. Nothing watches for drift
-yet: a rebuild of this package is manual.
+Nothing is pinned to an Omarchy tree. When `linux-omarchy-dtbs` changes, CI (on the next
+push or a manual run) shows whether the overlay still applies to stable and edge; a
+laptop shows it at the next image build. `pkgrel` is `<linux-omarchy-dtbs pkgrel CI last
+checked>.<ours>`. When the `vd55g0` source changes, the overlay needs nothing, but
+`sl7-ir-bridge`'s list of reviewed sources does.
 
-## Known limits
+## Upstream
 
-- **A dtbs-only upgrade does not rebuild the UKI under limine.** The
-  `limine-mkinitcpio-hook` pacman hook has no trigger on `boot/dtbs/*` (Omarchy's
-  systemd-boot variant has). After upgrading this package alone, run
-  `sudo limine-mkinitcpio` to put the new trees into the UKI. A hook of our own would
-  have to act on boot configuration from a package that is deliberately inert, and
-  cannot be tested against limine on the build machines, so there is none. Kernel,
-  header and DKMS transactions already rebuild the UKI.
-
-- `romulus15` is untested by us. It gets Omarchy's trees, the marker and the PLD node
-  (validated on the 15 inch by its author) and nothing else.
-- The IR camera, the 12 MHz front camera and the PLD hwmon need modules that do not
-  exist as packages yet.
-- The PLD node's `reg` is a plain platform resource. The 7.3 `hamoa.dtsi` no longer
-  reserves the range (EFI does), so it should not clash, but that is read from the
-  code and has not been seen on this hardware.
+The overlay is what Omarchy's own `romulus13` would need for the cameras; it is written
+so that it can go into `linux-omarchy-dtbs` as a tree patch and this package be retired.

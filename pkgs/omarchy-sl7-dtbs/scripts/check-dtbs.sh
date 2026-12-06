@@ -1,48 +1,53 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Check the Surface Laptop 7 device trees of omarchy-sl7-dtbs, as built.
-# Needs dtc and fdtget (the dtc package) on PATH, or DTC and FDTGET set.
-# Usage: check-dtbs.sh <dtb-dir> [default|camera-dkms]
+# Check the omarchy-sl7-dtbs overlay, as built, against a linux-omarchy-dtbs
+# romulus13: apply it as update-uki-dtbs does (fdtoverlay) and check the
+# merged tree. Needs dtc, fdtoverlay and fdtget (the dtc package) on PATH, or
+# DTC, FDTOVERLAY and FDTGET set.
+# Usage: check-dtbs.sh <overlay.dtbo> <romulus13.dtb> [label]
 #
-# The IR emitter must never be reachable from a stock kernel, whatever the
-# variant, so in every tree of every variant:
-#   - there is no st,leds property (the vd55g0 driver of Omarchy's kernel
-#     would take it as the strobe output), and no st,vd55g0 or st,vd55g1
-#     compatible that driver could bind;
-#   - the PM8550 flash LED controller (&pm8550_flash) is not enabled: the
-#     emitter is lit by the sensor's own strobe pin, not by that flash;
-# and on the 13.8 inch the IR sensor is described with the private
-# compatible omarchy-sl7,vd55g0-ir, and with nothing else.
-#
-# The default variant must also leave Omarchy's camera setup as it is: CCI0
-# and the CSIPHY0 endpoint are disabled, because CAMSS holds back every
-# camera until all the sensors it lists have bound, and the front camera
-# keeps its 19.2 MHz clock, the only one Omarchy's ov02c10 accepts. The
-# camera-dkms variant enables both and clocks the front camera from 12 MHz.
+# The merged tree must have:
+#   - the IR sensor at CCI0 master 0, 0x10, for linux-omarchy's vd55g0 and
+#     nothing else (compatible st,vd55g0 alone), with st,leds = <1> (the
+#     strobe the driver limits), reset, rails and the camera indicator as its
+#     privacy LED: the same node, the same phandle, as the front camera's;
+#   - its rails pinned at 1.2 V, 1.8 V and 1.8 V (VANA never 2.8 V);
+#   - CCI0 enabled and the CSIPHY0 endpoint linked to the sensor;
+#   - the front camera on its own 12 MHz oscillator with the 250 MHz link;
+#   - the PM8550 flash LED controller (&pm8550_flash) still disabled: the
+#     emitter is lit by the sensor's strobe pin, not by that flash;
+#   - Omarchy's QSPI binding (qcom,geni-qspi), never linux-sl7's
+#     (qcom,geni-spi-qspi);
+#   - the omarchy-sl7,dtbs-version marker;
+# and, decompiled, differ from the base tree by nothing but additions and the
+# few properties the overlay is meant to change.
 set -euo pipefail
 
-dir="${1:?usage: check-dtbs.sh <dtb-dir> [default|camera-dkms]}"
-variant="${2:-default}"
+dtbo="${1:?usage: check-dtbs.sh <overlay.dtbo> <romulus13.dtb> [label]}"
+base="${2:?usage: check-dtbs.sh <overlay.dtbo> <romulus13.dtb> [label]}"
+label="${3:-${base##*/}}"
 dtc="${DTC:-dtc}"
+fdtoverlay="${FDTOVERLAY:-fdtoverlay}"
 fdtget="${FDTGET:-fdtget}"
-
-case "$variant" in
-    default | camera-dkms) ;;
-    *)
-        echo "check-dtbs: unknown variant: $variant" >&2
-        exit 2
-        ;;
-esac
 
 failed=0
 fail() {
-    echo "check-dtbs: $*" >&2
+    echo "check-dtbs ($label): $*" >&2
     failed=1
 }
 
-# get <dtb> <node> <property>: the value, or nothing when it is not there.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+merged="$work/merged.dtb"
+
+if ! "$fdtoverlay" -i "$base" -o "$merged" "$dtbo"; then
+    echo "check-dtbs ($label): the overlay does not apply to $base" >&2
+    exit 1
+fi
+
+# get <node> <property> [type]: the value, or nothing when it is not there.
 get() {
-    "$fdtget" -t "${4:-s}" "$1" "$2" "$3" 2> /dev/null || true
+    "$fdtget" -t "${3:-s}" "$merged" "$1" "$2" 2> /dev/null || true
 }
 
 # flash_led_enabled: reads decompiled device tree text, prints "enabled" for
@@ -62,101 +67,84 @@ flash_led_enabled() {
     '
 }
 
-ir_node=/soc@0/cci@ac15000/i2c-bus@0/camera@10
+ir=/soc@0/cci@ac15000/i2c-bus@0/camera@10
 cci0=/soc@0/cci@ac15000
 csiphy0_ep=/soc@0/isp@acb7000/ports/port@0/endpoint
-front_cam=/soc@0/cci@ac16000/i2c-bus@1/camera@36
+front=/soc@0/cci@ac16000/i2c-bus@1/camera@36
+ind=/leds/led-camera-indicator
+regs=/soc@0/rsc@17500000/regulators-8
 
-for model in romulus13 romulus15; do
-    dtb="$dir/x1e80100-microsoft-$model.dtb"
-    [[ -f $dtb ]] || {
-        fail "$dtb is missing"
-        continue
-    }
-    echo "check-dtbs: $model ($variant)"
+text="$("$dtc" -q -I dtb -O dts "$merged")"
+base_text="$("$dtc" -q -I dtb -O dts "$base")"
 
-    # The property name sits in the strings block of the blob, and the
-    # compatible in the structure block, so look at the raw bytes too, not
-    # only at the decompiled text.
-    if grep -aq 'st,leds' "$dtb"; then
-        fail "$model: the blob contains st,leds"
-    fi
-    if grep -aq 'st,vd55g' "$dtb"; then
-        fail "$model: the blob contains an st,vd55g compatible"
-    fi
-    # linux-sl7 binds its QSPI SPI controllers as qcom,geni-spi-qspi (with
-    # GPI protocol 4); Omarchy's kernel binds qcom,geni-qspi (with 9). These
-    # trees are for Omarchy's kernel and must never carry the linux-sl7 one.
-    if grep -aq 'qcom,geni-spi-qspi' "$dtb"; then
-        fail "$model: the blob has the linux-sl7 QSPI compatible"
-    fi
-    text="$("$dtc" -q -I dtb -O dts "$dtb")"
-    if grep -q 'st,leds' <<< "$text"; then
-        fail "$model: st,leds in the tree"
-    fi
-    if grep -q 'st,vd55g' <<< "$text"; then
-        fail "$model: an st,vd55g compatible in the tree"
-    fi
-    # The IR emitter is not the PM8550 flash: that controller (&pm8550_flash)
-    # must stay disabled in every tree.
-    if flash_led_enabled <<< "$text" | grep -q enabled; then
-        fail "$model: the PM8550 flash LED controller (&pm8550_flash) is enabled"
-    fi
+# The IR sensor.
+[[ $(get "$ir" compatible) == st,vd55g0 ]] || fail "IR sensor compatible is '$(get "$ir" compatible)', not st,vd55g0 alone"
+[[ $(get "$ir" reg x) == 10 ]] || fail "IR sensor is not at 0x10"
+[[ $(get "$ir" st,leds u) == 1 ]] || fail "IR sensor st,leds is '$(get "$ir" st,leds u)', not 1"
+[[ $(grep -c 'st,leds' <<< "$text") == 1 ]] || fail "st,leds must appear exactly once (on the IR sensor)"
+[[ $(grep -c '"st,vd55g' <<< "$text") == 1 ]] || fail "an st,vd55g compatible must appear exactly once (the IR sensor)"
+[[ $(get "$ir" led-names) == privacy ]] || fail "IR sensor has no privacy LED"
+led="$(get "$ind" phandle x)"
+[[ -n $led && $(get "$ir" leds x) == "$led" ]] || fail "IR sensor LED is not the camera indicator ($(get "$ir" leds x) vs $led)"
+[[ $(get "$front" leds x) == "$led" ]] || fail "the front camera lost the camera indicator"
+[[ $(get "$front" led-names) == privacy ]] || fail "the front camera lost its privacy LED"
+[[ -n $(get "$ir" reset-gpios x) ]] || fail "IR sensor has no reset GPIO"
+[[ $(get "$ir" assigned-clock-rates u) == 19200000 ]] || fail "IR sensor MCLK is not 19.2 MHz"
+[[ $(get "$ir/port/endpoint" link-frequencies x) == "0 17f60880" ]] ||
+    fail "IR link frequency is not 402 MHz: '$(get "$ir/port/endpoint" link-frequencies x)'"
 
-    marker="$(get "$dtb" / omarchy-sl7,dtbs-version)"
-    if [[ ! $marker =~ ^[0-9]+(\.[0-9]+)*-[0-9]+(\.[0-9]+)*(\+camera-dkms)?$ ]]; then
-        fail "$model: bad or missing omarchy-sl7,dtbs-version: '$marker'"
-    elif [[ $variant == camera-dkms && $marker != *+camera-dkms ]]; then
-        fail "$model: the camera-dkms build is not marked: '$marker'"
-    elif [[ $variant == default && $marker == *+camera-dkms ]]; then
-        fail "$model: the default build is marked camera-dkms: '$marker'"
-    fi
-
-    pld="$(get "$dtb" /pld-power@81f30000 compatible)"
-    [[ $pld == qcom,x1e80100-pld-power ]] || fail "$model: PLD node missing: '$pld'"
-
-    # The front camera is Omarchy's node, with the privacy LED.
-    [[ -n $(get "$dtb" "$front_cam" compatible) ]] || fail "$model: no front camera node"
-    [[ $(get "$dtb" "$front_cam" led-names) == privacy ]] || fail "$model: front camera lost its privacy LED"
-
-    if [[ $model == romulus15 ]]; then
-        # Only the common deltas on the 15 inch.
-        [[ -z $(get "$dtb" "$ir_node" compatible) ]] || fail "romulus15: has an IR camera node"
-        [[ -z $(get "$dtb" /clock-12000000 clock-frequency u) ]] || fail "romulus15: has the 12 MHz clock"
-        [[ $(get "$dtb" "$front_cam" assigned-clock-rates u) == 19200000 ]] ||
-            fail "romulus15: the front camera is not on 19.2 MHz"
-        continue
-    fi
-
-    ir="$(get "$dtb" "$ir_node" compatible)"
-    [[ $ir == omarchy-sl7,vd55g0-ir ]] || fail "romulus13: IR compatible is '$ir', not the private one alone"
-    [[ $(get "$dtb" "$ir_node" omarchy-sl7,strobe-gpio u) == 1 ]] || fail "romulus13: IR strobe property missing"
-    [[ $(get "$dtb" "$ir_node" led-names) == privacy ]] || fail "romulus13: IR camera has no privacy LED"
-    if [[ $(grep -c 'omarchy-sl7,vd55g0-ir' <<< "$text") != 1 ]]; then
-        fail "romulus13: the IR compatible must appear exactly once"
-    fi
-
-    cci_status="$(get "$dtb" "$cci0" status)"
-    ep_status="$(get "$dtb" "$csiphy0_ep" status)"
-    rate="$(get "$dtb" "$front_cam" assigned-clock-rates u)"
-    xvclk="$(get "$dtb" /clock-12000000 clock-frequency u)"
-    case "$variant" in
-        default)
-            [[ $cci_status == disabled ]] || fail "romulus13: CCI0 is '$cci_status', not disabled"
-            [[ $ep_status == disabled ]] || fail "romulus13: the CSIPHY0 endpoint is '$ep_status', not disabled"
-            [[ $rate == 19200000 ]] || fail "romulus13: the front camera is not on 19.2 MHz"
-            [[ -z $xvclk ]] || fail "romulus13: has the 12 MHz clock"
-            ;;
-        camera-dkms)
-            [[ $cci_status == okay ]] || fail "romulus13: CCI0 is '$cci_status', not okay"
-            [[ -z $ep_status ]] || fail "romulus13: the CSIPHY0 endpoint is '$ep_status', not enabled"
-            [[ -z $rate ]] || fail "romulus13: the front camera still has an assigned clock rate"
-            [[ $xvclk == 12000000 ]] || fail "romulus13: the 12 MHz clock is missing"
-            ;;
-    esac
+# The rails, pinned, and the supplies pointing at them.
+for rail in "ldo2 1200000 VCORE" "ldo4 1800000 VDDIO" "ldo6 1800000 VANA"; do
+    read -r node uv supply <<< "$rail"
+    [[ $(get "$regs/$node" regulator-min-microvolt u) == "$uv" &&
+        $(get "$regs/$node" regulator-max-microvolt u) == "$uv" ]] ||
+        fail "$node is not pinned at $uv uV"
+    [[ -n $(get "$regs/$node" phandle x) && $(get "$ir" "$supply-supply" x) == "$(get "$regs/$node" phandle x)" ]] ||
+        fail "$supply-supply is not $node"
 done
+
+# CCI0 and CSIPHY0.
+[[ $(get "$cci0" status) == okay ]] || fail "CCI0 is '$(get "$cci0" status)', not okay"
+[[ -z $(get "$csiphy0_ep" status) ]] || fail "the CSIPHY0 endpoint is '$(get "$csiphy0_ep" status)'"
+[[ $(get "$csiphy0_ep" remote-endpoint x) == "$(get "$ir/port/endpoint" phandle x)" ]] ||
+    fail "the CSIPHY0 endpoint does not link to the IR sensor"
+[[ $(get "$ir/port/endpoint" remote-endpoint x) == "$(get "$csiphy0_ep" phandle x)" ]] ||
+    fail "the IR sensor endpoint does not link to CSIPHY0"
+
+# The front camera.
+xvclk="$(get /clock-12000000 phandle x)"
+[[ $(get /clock-12000000 clock-frequency u) == 12000000 ]] || fail "no 12 MHz oscillator"
+[[ -n $xvclk && $(get "$front" clocks x) == "$xvclk" ]] || fail "the front camera is not on the 12 MHz oscillator"
+[[ $(get "$front" assigned-clock-rates u) == 12000000 ]] || fail "the front camera clock rate is not 12 MHz"
+[[ $(get "$front/port/endpoint" link-frequencies x) == "0 ee6b280" ]] ||
+    fail "the front camera link is not 250 MHz: '$(get "$front/port/endpoint" link-frequencies x)'"
+
+# The flash, QSPI and the marker.
+if flash_led_enabled <<< "$text" | grep -q enabled; then
+    fail "the PM8550 flash LED controller (&pm8550_flash) is enabled"
+fi
+if grep -aq 'qcom,geni-spi-qspi' "$merged"; then
+    fail "the linux-sl7 QSPI compatible is in the tree"
+fi
+[[ $(grep -c '"qcom,geni-qspi"' <<< "$text") == "$(grep -c '"qcom,geni-qspi"' <<< "$base_text")" ]] ||
+    fail "the qcom,geni-qspi nodes changed"
+marker="$(get / omarchy-sl7,dtbs-version)"
+[[ $marker =~ ^[0-9]+(\.[0-9]+)*-[0-9]+(\.[0-9]+)*$ ]] || fail "bad or missing omarchy-sl7,dtbs-version: '$marker'"
+
+# Nothing of the base tree goes but what the overlay replaces: the front
+# camera's clock and link, CCI0's status, the clock rate of CCI0 master 0,
+# and the camera indicator's node line, which gains the overlay's label.
+printf '%s\n' "$base_text" > "$work/base.dts"
+printf '%s\n' "$text" > "$work/merged.dts"
+removed="$(diff "$work/base.dts" "$work/merged.dts" | sed -n 's/^< //p' |
+    grep -vE '^[[:space:]]*(clocks|assigned-clocks|assigned-clock-rates|link-frequencies|status|clock-frequency) = ' |
+    grep -vE '^[[:space:]]*(\};)?$' | grep -vxE '[[:space:]]*led-camera-indicator \{' || true)"
+if [[ -n $removed ]]; then
+    printf '%s\n' "$removed" >&2
+    fail "the overlay removes or changes more of Omarchy's tree than it should"
+fi
 
 if ((failed)); then
     exit 1
 fi
-echo "check-dtbs: OK ($variant)"
+echo "check-dtbs ($label): OK, marker $marker"

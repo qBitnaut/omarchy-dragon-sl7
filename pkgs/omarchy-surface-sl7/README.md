@@ -170,7 +170,8 @@ other one's tree has no touchpad or touchscreen. So, while both are installed:
   the copy with `OMARCHY_QUALCOMM_DTB_DIR=/boot/dtbs/linux-omarchy/qcom`
   (`linux-omarchy-dtbs`' trees). It installs the copy only if its block lists that
   directory's romulus13, rewrites it before every image build, and removes it (only a file
-  with its header line) when `linux-omarchy` or `linux-sl7` is gone.
+  with its header line) when `linux-omarchy` or `linux-sl7` is gone. With
+  `omarchy-sl7-dtbs` installed it names the overlaid trees instead (below).
 - `/etc/mkinitcpio.conf.d/zz-omarchy-sl7-uki-config.conf` points mkinitcpio's UKI
   configuration (`_optukiconfig`, its `--ukiconfig` option) at the copy when the image it
   builds is for a module tree whose `pkgbase` is `linux-omarchy`, and only if no
@@ -190,19 +191,58 @@ other one's tree has no touchpad or touchscreen. So, while both are installed:
   with `/boot/dtbs/qcom` and `/boot/dtbs/linux-omarchy/qcom` romulus13, checks the copy,
   and on `linux-omarchy` checks `iommu.passthrough=0` in `/proc/cmdline` and that the
   running tree has the `qcom,geni-qspi` binding. Booted on `linux-omarchy` with Omarchy's
-  stock trees, the device-tree provenance check warns instead of failing.
+  stock trees, the device-tree provenance check warns instead of failing. With
+  `omarchy-sl7-dtbs` it expects the overlaid romulus13 in the `linux-omarchy` UKI and the
+  copy, and warns when the overlay is installed but was not applied.
 
-**What does not work on `linux-omarchy`.** Omarchy's romulus13 tree (linux-omarchy-dtbs
-7.3-106, and its master) has no IR camera node and leaves CCI0 disabled, so there is no
-IR camera, no `sl7-ir-bridge` session and no face unlock: the PAM gate
-(`omarchy-sl7-faceunlock`'s `lid-closed`) sees no `vd55g` sensor and goes straight to the
-password. The IR emitter cannot be lit (no sensor, and the PMIC flash driver stays
-blacklisted). `sl7-ir-bridge` would refuse Omarchy's own `vd55g0` anyway (it trusts only
-`linux-sl7` or the safety-revised DKMS `vd55g`). The kernel has no `v4l2loopback`
-module (that is `linux-omarchy-v4l2loopback`), so `systemd-modules-load.service` fails on
-that boot. The front camera runs at 19.2 MHz (about 19 fps, not 30) because the stock tree
-clocks it so, though 7.3.6-29 carries the 12 MHz driver support. No VRR, no PLD power
-telemetry.
+**The cameras on `linux-omarchy`: `omarchy-sl7-dtbs`.** Omarchy's romulus13 tree
+(linux-omarchy-dtbs 7.3-106) has no IR camera node, leaves CCI0 disabled and clocks the
+front camera at 19.2 MHz. Its kernel (7.3.6-26 and later) already has what the SL7 needs
+in the drivers: `vd55g0` with the strobe limits of Omarchy patch 3006 (manual exposure of
+at most 100 lines and a frame of at least 1750 while the strobe is on, the same timing as
+Windows) and the 12 MHz `ov02c10` mode of patch 3005. `omarchy-sl7-dtbs` is a device tree
+overlay, `/usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtbo`, with what the
+tree lacks: the IR sensor on CCI0 at `0x10` (`st,vd55g0`, `st,leds = <1>`, its three
+pinned rails, reset and MCLK), the camera indicator as its privacy LED, CSIPHY0, and the
+front camera's own 12 MHz oscillator with the 250 MHz link. It installs next to
+`linux-sl7` and `linux-omarchy-dtbs` and conflicts with neither.
+
+`update-uki-dtbs` applies it before every image build (`fdtoverlay`, then `fdtget`
+checks: the IR sensor is `st,vd55g0`, it and the front camera share the indicator's
+phandle, the marker is there) to `linux-omarchy-dtbs`' romulus13, writes the result and
+an unchanged romulus15 to `/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom`, and
+names that directory in the `linux-omarchy` copy of `uki.conf`. So the overlay follows
+`linux-omarchy-dtbs` as it updates, `linux-sl7`'s trees and UKI are untouched, and if the
+overlay does not apply or the result does not check out, it says so and the
+`linux-omarchy` UKI gets the stock trees (no IR camera, nothing else lost). The overlay
+wires the IR emitter to the sensor's strobe, and the sensor's subdevice is open to the
+seat user, so it is applied only when every installed `linux-omarchy` has a `vd55g0.ko`
+whose srcversion is in the reviewed list (the one `sl7-ir-bridge` uses; a test keeps the
+copies in step): a `vd55g0` without patch 3006 (7.3.6-25 and older) strobes with no limit.
+`omarchy-sl7-dtbs` also depends on `linux-omarchy>=7.3.6-26`. Without
+`linux-sl7` (after a cut-over) it writes the overlaid directory into `uki.conf` itself,
+after Omarchy's writer. Removing the package removes the overlaid trees at the next image
+build. Installing or removing it does not rebuild the UKIs: run `sudo limine-mkinitcpio`.
+
+With it, on `linux-omarchy`: the IR camera binds to Omarchy's `vd55g0` and `sl7-ir-bridge`
+(0.1.0-13 or later) streams it, trusting that driver only at a source it was reviewed
+against (`/sys/module/vd55g0/srcversion`, see its README); the front camera runs at
+30 fps. `linux-omarchy-v4l2loopback` provides the loopback module the bridge feeds (without
+it `sl7-doctor` warns that there is no `v4l2loopback` module for the kernel, and there is no
+face unlock). Omarchy's migration 1795818722 installs it only on a machine whose only kernel
+is `linux-omarchy`, so during the trial install it by hand; after the cut-over the migration
+would, and it also moves a `v4l2loopback-dkms` install to it.
+`omarchy-sl7-camera-dkms` is the older route to the same camera (a DKMS `vd55g` and its own
+trees); it blacklists `vd55g0`, so the two packages conflict.
+
+**What still does not work on `linux-omarchy`.** No eDP VRR: that is a linux-sl7 kernel
+patch to the msm driver (0024, see 11b), not a device tree change. No PLD power
+telemetry (`sl7-powermeter`): the `qcom_pld_power` driver is a linux-sl7 patch (0082), so
+the tree node (0083) would bind nothing and the overlay leaves it out. The IR camera on the
+15 inch (romulus15) is not described: its wiring is not verified, so that tree stays
+Omarchy's. Without `omarchy-sl7-dtbs` the cameras are as Omarchy ships them: no IR camera,
+no face unlock (the PAM gate sees no `vd55g` sensor and goes straight to the password),
+front camera at about 19 fps.
 
 **Trial runbook** (on the laptop, one command at a time; output goes to files in `~`).
 
@@ -244,7 +284,7 @@ telemetry.
    uname -r                                  # 7.3.6-29-omarchy
    sudo sl7-doctor > ~/trial-2-doctor.txt    # kernel trial: PASS for iommu and qcom,geni-qspi
    journalctl -b -p err > ~/trial-2-errors.txt
-   systemctl --failed > ~/trial-2-failed.txt # systemd-modules-load is expected (v4l2loopback)
+   systemctl --failed > ~/trial-2-failed.txt # none expected (2026-12-05 trial)
    ```
 
    Then by hand: touchpad (click, two-finger scroll, drag a selection in a terminal),
@@ -265,6 +305,52 @@ telemetry.
    `/etc/omarchy-surface-sl7/uki-linux-omarchy.conf`, and the doctor's `kernel trial`
    block goes quiet. `systemd-stub-omarchy` stays (Omarchy installs it on Snapdragon).
    If the laptop does not come back, boot the snapshot from the Limine menu.
+
+**Camera trial runbook** (on top of the trial above, with `linux-omarchy` installed;
+`omarchy-surface-sl7` 0.1.0-74 and `sl7-ir-bridge` 0.1.0-13 or later from `omarchy update`).
+
+1. On `linux-sl7`, snapshot (step 2 above), then install and rebuild:
+
+   ```sh
+   omarchy-pkg-add omarchy-sl7-dtbs linux-omarchy-v4l2loopback
+   sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs --print
+   sudo limine-mkinitcpio
+   ```
+
+   The limine-mkinitcpio output names the overlay (`romulus13 for linux-omarchy with the
+   omarchy-sl7-dtbs overlay (7.3-106.1)`). A line saying the overlay does not apply or does
+   not check out, or that linux-omarchy's `vd55g0` is not a reviewed source, means
+   `linux-omarchy` keeps the stock trees: stop and keep that output.
+2. Still on `linux-sl7`: `sudo sl7-doctor > ~/cam-1-doctor.txt; grep -E 'kernel trial|IR|vd55g' ~/cam-1-doctor.txt`.
+   The `kernel trial` lines are PASS (INFO for the overlay), and face unlock on
+   `linux-sl7` works as before (`sudo -k; sudo true`).
+3. Boot `linux-omarchy` (step 5 above), then:
+
+   ```sh
+   cat /sys/firmware/devicetree/base/omarchy-sl7,dtbs-version; echo
+   ls /sys/bus/i2c/drivers/vd55g0/           # a *-0010 entry
+   cat /sys/module/vd55g0/srcversion         # D8D774DA3503A5F69364596
+   sudo sl7-doctor > ~/cam-2-doctor.txt; grep -E 'IR|vd55g|kernel trial' ~/cam-2-doctor.txt
+   journalctl -k -b -g 'vd55g0|cci|camss' > ~/cam-2-kernel.txt
+   modinfo -n v4l2loopback                   # .../extramodules/v4l2loopback.ko*
+   ```
+
+   Then: `sudo -k; sudo true` unlocks with the face; `journalctl -b -u sl7-ir-bridge -g
+   'emitter gate' > ~/cam-2-bridge.txt` shows `sensor bound to linux-omarchy's vd55g0,
+   reviewed source`; `journalctl -k -b -g 'strobe'` shows the strobe limit; the lock screen
+   unlocks with the face; the camera indicator lights during a scan; the front camera works
+   in `sl7-camera-check` (about 30 fps, not 19). A `vd55g0` srcversion other than the one above
+   makes the bridge refuse (password only) and the doctor warn: keep that output.
+4. Rollback, on `linux-sl7`:
+
+   ```sh
+   omarchy-pkg-drop omarchy-sl7-dtbs linux-omarchy-v4l2loopback
+   sudo limine-mkinitcpio
+   ```
+
+   The next image build removes `/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy` and the
+   `linux-omarchy` UKI gets the stock trees again. If `linux-omarchy` does not come up, the
+   Limine default is still `linux-sl7`.
 
 ### 4. Touch
 
@@ -854,14 +940,20 @@ the same with the holders.
 
 #### sl7-doctor and the IR emitter gate
 
-`sl7-ir-bridge` refuses to arm the IR emitter unless the sensor's bound driver is the
-safety-revised `vd55g` of `omarchy-sl7-camera-dkms` (`/sys/module/vd55g/parameters/omarchy_sl7_ir_safety`
-at least 1). It does not check on linux-sl7, whose own driver has the timing caps and which is
-recognised by `/usr/lib/modules/<release>/pkgbase`. `sl7-doctor` mirrors this, warn only:
+`sl7-ir-bridge` refuses to arm the IR emitter unless the sensor's bound driver is one it trusts:
+`linux-omarchy`'s `vd55g0` at a reviewed source (`/sys/module/vd55g0/srcversion` in the bridge's
+list; that source holds the strobe to Windows' timing), or the safety-revised `vd55g` of
+`omarchy-sl7-camera-dkms` (`/sys/module/vd55g/parameters/omarchy_sl7_ir_safety` at least 1). It
+does not check on linux-sl7, whose own driver has the timing caps and which is recognised by
+`/usr/lib/modules/<release>/pkgbase`. `sl7-doctor` mirrors this, warn only, with the same list
+of reviewed sources (a test keeps the two in step):
 
 - linux-sl7: one `INFO` line, nothing else is checked;
-- any other kernel, with the camera device tree active (marker ends `+camera-dkms`) or an IR
-  sensor subdevice present: `vd55g` bound at CCI0 `0x10` and the safety revision >= 1;
+- any other kernel, with the running tree describing the IR sensor (`omarchy-sl7-dtbs`), the
+  camera device tree of the DKMS route active (marker ends `+camera-dkms`) or an IR sensor
+  subdevice present: `vd55g0` bound at CCI0 `0x10` at a reviewed srcversion, or `vd55g` bound
+  there with the safety revision >= 1; with the sensor described but nothing bound, a warning
+  that CAMSS holds back the front camera too;
 - with `sl7-ir-bridge` installed: `/run/sl7-ir-bridge/untrusted-driver` (the bridge refused a
   session) is absent.
 

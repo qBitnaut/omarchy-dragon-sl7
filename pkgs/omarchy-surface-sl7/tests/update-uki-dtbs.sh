@@ -61,7 +61,21 @@ add_omarchy() {
   echo linux-omarchy >"$f/modules/7.3.6-29-omarchy/pkgbase"
   echo om13 >"$f/boot/linux-omarchy/qcom/$r13"
   echo om15 >"$f/boot/linux-omarchy/qcom/$r15"
+  vd55g0 7.3.6-29-omarchy D8D774DA3503A5F69364596
 }
+
+# vd55g0 <kver> <srcversion>: the kernel's vd55g0 module; the modinfo stub
+# prints the file as its srcversion.
+vd55g0() {
+  local d=$tmp/f/modules/$1/kernel/drivers/media/i2c
+  mkdir -p "$d"
+  printf '%s\n' "$2" >"$d/vd55g0.ko.zst"
+}
+cat >"$tmp/modinfo" <<'STUB'
+#!/bin/bash
+[[ $1 == -F && $2 == srcversion && -f $3 ]] && cat "$3"
+STUB
+chmod +x "$tmp/modinfo"
 
 run() { # mode args...
   local f=$tmp/f
@@ -69,6 +83,9 @@ run() { # mode args...
     OMARCHY_SL7_BOOT_DTB_DIR=$f/boot/qcom OMARCHY_SL7_QUALCOMM_DTB_WRITER=${WRITER:-$tmp/f/writer} \
     OMARCHY_SL7_OMARCHY_DTB_DIR=$f/boot/linux-omarchy/qcom \
     OMARCHY_SL7_OMARCHY_UKI_CONFIG=$f/etc/sl7/uki-linux-omarchy.conf \
+    OMARCHY_SL7_DT_OVERLAY=$f/overlay/romulus13-sl7.dtbo \
+    OMARCHY_SL7_FDTOVERLAY=${FDTOVERLAY:-fdtoverlay} OMARCHY_SL7_FDTGET=${FDTGET:-fdtget} \
+    OMARCHY_SL7_MODINFO=$tmp/modinfo OMARCHY_SL7_OVERLAID_DTB_DIR=${OVD:-$f/var/dtbs/linux-omarchy/qcom} \
     bash "$script" "$@" >"$tmp/out" 2>&1
 }
 
@@ -254,6 +271,310 @@ run --print
 if [[ ! -e $oc && ! -e $f/writer.log ]] && grep -q "write $oc" "$tmp/out"; then
   ok "--print: names the linux-omarchy copy, writes nothing"
 else bad "--print trial: $(cat "$tmp/out")"; fi
+
+# Overlay cases (omarchy-sl7-dtbs): real dtc, fdtoverlay and fdtget on a small
+# fixture tree with the paths and labels the overlay and the checks use.
+if ! command -v dtc >/dev/null 2>&1 || ! command -v fdtoverlay >/dev/null 2>&1 ||
+  ! command -v fdtget >/dev/null 2>&1; then
+  if [[ -n ${SL7_REQUIRE_DTC:-} ]]; then
+    bad "overlay cases need dtc, fdtoverlay and fdtget (the dtc package)"
+  else
+    echo "skip overlay cases: dtc, fdtoverlay or fdtget not found"
+  fi
+else
+  mkdir -p "$tmp/dt"
+  cat >"$tmp/dt/base.dts" <<'DTS'
+/dts-v1/;
+/ {
+	compatible = "microsoft,romulus13", "qcom,x1e80100";
+	leds {
+		ind: led-camera-indicator {
+			label = "white:camera-indicator";
+		};
+	};
+	soc@0 {
+		cci@ac15000 {
+			cci0_i2c0: i2c-bus@0 {
+				#address-cells = <1>;
+				#size-cells = <0>;
+			};
+		};
+		cci@ac16000 {
+			i2c-bus@1 {
+				camera@36 {
+					leds = <&ind>;
+				};
+			};
+		};
+	};
+};
+DTS
+  # overlay <name> <compatible> [extra fragment]
+  overlay() {
+    cat >"$tmp/dt/$1.dtso" <<DTS
+/dts-v1/;
+/plugin/;
+&{/} {
+	omarchy-sl7,dtbs-version = "7.3-106.1";
+};
+&{/leds} {
+	sl7_led: led-camera-indicator {
+	};
+};
+&cci0_i2c0 {
+	camera@10 {
+		compatible = "$2";
+		reg = <0x10>;
+		leds = <&sl7_led>;
+	};
+};
+${3:-}
+DTS
+    dtc -q -@ -I dts -O dtb -o "$tmp/dt/$1.dtbo" "$tmp/dt/$1.dtso"
+  }
+  dtc -q -@ -I dts -O dtb -o "$tmp/dt/base.dtb" "$tmp/dt/base.dts"
+  overlay good st,vd55g0
+  overlay wrongcompat st,vd55g1
+  overlay unknownlabel st,vd55g0 '&no_such_label { x = <1>; };'
+  ir=/soc@0/cci@ac15000/i2c-bus@0/camera@10
+  ovd=$tmp/f/var/dtbs/linux-omarchy/qcom
+
+  # use_overlay <name>: linux-omarchy-dtbs' romulus13 is the fixture tree, and
+  # omarchy-sl7-dtbs' overlay is <name>.
+  use_overlay() {
+    cp "$tmp/dt/base.dtb" "$tmp/f/boot/linux-omarchy/qcom/$r13"
+    mkdir -p "$tmp/f/overlay"
+    cp "$tmp/dt/$1.dtbo" "$tmp/f/overlay/romulus13-sl7.dtbo"
+  }
+
+  # fdtoverlay before dtc 1.7.1 gives a node the overlay labels the overlay's
+  # phandle (update-uki-dtbs refuses the result, case 22b): the merge cases
+  # need a newer one.
+  fdtoverlay -i "$tmp/dt/base.dtb" -o "$tmp/dt/probe.dtb" "$tmp/dt/good.dtbo"
+  if [[ $(fdtget -t x "$tmp/dt/probe.dtb" /leds/led-camera-indicator phandle) != \
+    "$(fdtget -t x "$tmp/dt/probe.dtb" /soc@0/cci@ac16000/i2c-bus@1/camera@36 leds)" ]]; then
+    if [[ -n ${SL7_REQUIRE_DTC:-} ]]; then
+      bad "overlay cases need fdtoverlay from dtc 1.7.1 or later ($(dtc --version 2>&1 | head -n 1))"
+    else
+      echo "skip overlay cases: fdtoverlay renumbers labelled nodes ($(dtc --version 2>&1 | head -n 1))"
+    fi
+  else
+    # 18. trial with the overlay: the copy names the overlaid trees, the
+    #     overlaid romulus13 has the IR sensor with the shared LED, romulus15 is
+    #     Omarchy's, uki.conf keeps linux-sl7's.
+    setup
+    add_omarchy
+    use_overlay good
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ $(sed -n 2p "$f/writer.log") == "--install|$ovd|$oc."* ]] &&
+      grep -qx "DeviceTreeAuto=$ovd/$r13 $ovd/$r15" "$oc" &&
+      grep -qx "DeviceTreeAuto=$f/boot/qcom/$r13 $f/boot/qcom/$r15" "$f/etc/uki.conf"; then
+      ok "overlay: the linux-omarchy copy names the overlaid trees, uki.conf linux-sl7's"
+    else bad "overlay trial (rc $rc): $(cat "$tmp/out") $(cat "$f/writer.log" 2>/dev/null)"; fi
+    if [[ $(fdtget -t s "$ovd/$r13" "$ir" compatible 2>/dev/null) == st,vd55g0 &&
+      $(fdtget -t x "$ovd/$r13" "$ir" leds) == "$(fdtget -t x "$ovd/$r13" /leds/led-camera-indicator phandle)" &&
+      $(fdtget -t x "$ovd/$r13" /soc@0/cci@ac16000/i2c-bus@1/camera@36 leds) == "$(fdtget -t x "$ovd/$r13" /leds/led-camera-indicator phandle)" &&
+      $(<"$ovd/$r15") == om15 ]] && cmp -s "$tmp/dt/base.dtb" "$f/boot/linux-omarchy/qcom/$r13"; then
+      ok "overlay: romulus13 merged (IR sensor, one shared LED), romulus15 copied, the stock tree untouched"
+    else bad "overlay: merged trees"; fi
+
+    # 19. a second run changes nothing and says nothing about the trees
+    cp "$oc" "$tmp/oc.before"
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && cmp -s "$oc" "$tmp/oc.before" && ! grep -q 'overlay' "$tmp/out"; then
+      ok "overlay: a second run is quiet"
+    else bad "overlay second run (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 20. the overlay package removed: the overlaid trees go, the copy names
+    #     linux-omarchy-dtbs' trees again
+    rm -f "$f/overlay/romulus13-sl7.dtbo"
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd ]] &&
+      grep -qx "DeviceTreeAuto=$f/boot/linux-omarchy/qcom/$r13 $f/boot/linux-omarchy/qcom/$r15" "$oc"; then
+      ok "overlay: without omarchy-sl7-dtbs the overlaid trees are removed and the stock ones used"
+    else bad "overlay removal (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 21. an overlay that does not apply, or a merged tree that does not check
+    #     out, is not used: the stock trees, a message, no overlaid directory
+    for case in unknownlabel wrongcompat; do
+      setup
+      add_omarchy
+      use_overlay good
+      STUB_WRITE=1 run
+      use_overlay "$case"
+      STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+      rc=$?
+      if ((rc == 0)) && [[ ! -e $ovd ]] &&
+        grep -qx "DeviceTreeAuto=$f/boot/linux-omarchy/qcom/$r13 $f/boot/linux-omarchy/qcom/$r15" "$oc" &&
+        grep -q "keeps Omarchy's stock trees" "$tmp/out"; then
+        ok "overlay: $case is refused, linux-omarchy keeps the stock trees"
+      else bad "overlay $case (rc $rc): $(cat "$tmp/out")"; fi
+    done
+
+    # 22. no fdtoverlay: the stock trees, a message
+    setup
+    add_omarchy
+    use_overlay good
+    FDTOVERLAY=$tmp/no-such-fdtoverlay STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd ]] && grep -q "fdtoverlay or fdtget not found" "$tmp/out" &&
+      grep -qx "DeviceTreeAuto=$f/boot/linux-omarchy/qcom/$r13 $f/boot/linux-omarchy/qcom/$r15" "$oc"; then
+      ok "overlay: without fdtoverlay linux-omarchy keeps the stock trees"
+    else bad "overlay without fdtoverlay (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 22b. an fdtoverlay that renumbers the indicator (dtc before 1.7.1): the
+    #      front camera would point at nothing, so the stock trees are used
+    if command -v fdtput >/dev/null 2>&1; then
+      setup
+      add_omarchy
+      use_overlay good
+      cat >"$tmp/old-fdtoverlay" <<'STUB'
+#!/bin/bash
+fdtoverlay "$@" || exit
+while (($#)); do [[ $1 == -o ]] && out=$2; shift; done
+fdtput -t x "$out" /leds/led-camera-indicator phandle 7777
+fdtput -t x "$out" /soc@0/cci@ac15000/i2c-bus@0/camera@10 leds 7777
+STUB
+      chmod +x "$tmp/old-fdtoverlay"
+      FDTOVERLAY=$tmp/old-fdtoverlay STUB_WRITE=1 run
+      rc=$?
+      if ((rc == 0)) && [[ ! -e $ovd ]] && grep -q "keeps Omarchy's stock trees" "$tmp/out"; then
+        ok "overlay: a renumbered camera indicator is refused, linux-omarchy keeps the stock trees"
+      else bad "overlay renumbered indicator (rc $rc): $(cat "$tmp/out")"; fi
+    fi
+
+    # 22c. linux-omarchy's vd55g0 is not a reviewed source (no strobe
+    #      limits): the overlay, which wires the emitter to the strobe, is not
+    #      applied; the same with a second linux-omarchy that has no vd55g0
+    om_stock="DeviceTreeAuto=$f/boot/linux-omarchy/qcom/$r13 $f/boot/linux-omarchy/qcom/$r15"
+    setup
+    add_omarchy
+    use_overlay good
+    vd55g0 7.3.6-29-omarchy D2D26B6FD3F6128A7A97734
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd ]] && grep -qx "$om_stock" "$oc" &&
+      grep -q "srcversion D2D26B6FD3F6128A7A97734) is not a source whose IR strobe limits were reviewed" "$tmp/out"; then
+      ok "overlay: an unreviewed vd55g0 gets the stock trees"
+    else bad "overlay unreviewed vd55g0 (rc $rc): $(cat "$tmp/out")"; fi
+    run --print
+    if grep -q "not applying .*not a source whose IR strobe limits were reviewed" "$tmp/out" &&
+      ! grep -q "^apply " "$tmp/out"; then
+      ok "--print: an unreviewed vd55g0 is named, no overlay"
+    else bad "--print unreviewed vd55g0: $(cat "$tmp/out")"; fi
+    setup
+    add_omarchy
+    use_overlay good
+    mkdir -p "$f/modules/7.3.7-1-omarchy"
+    echo linux-omarchy >"$f/modules/7.3.7-1-omarchy/pkgbase"
+    STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd ]] && grep -qx "$om_stock" "$oc" &&
+      grep -q "linux-omarchy 7.3.7-1-omarchy has no vd55g0 module" "$tmp/out"; then
+      ok "overlay: one linux-omarchy without vd55g0 keeps every linux-omarchy UKI on the stock trees"
+    else bad "overlay second kernel without vd55g0 (rc $rc): $(cat "$tmp/out")"; fi
+    # ... and after the cut-over uki.conf is left to Omarchy's writer
+    rm -rf "$f/modules/7.2.14-sl7" "$f/modules/7.2.15-sl7"
+    rm -f "$f/writer.log"
+    STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd && ! -e $f/writer.log ]]; then
+      ok "cut-over: an unreviewed vd55g0 leaves uki.conf to Omarchy"
+    else bad "cut-over unreviewed vd55g0 (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 22d. no temporary directory: the stock trees, nothing written to /
+    setup
+    add_omarchy
+    use_overlay good
+    TMPDIR=$tmp/no-such-dir STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd ]] && grep -qx "$om_stock" "$oc" &&
+      grep -q "no temporary directory for the overlay" "$tmp/out"; then
+      ok "overlay: a failed mktemp gets the stock trees"
+    else bad "overlay mktemp failure (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 22e. the overlaid directory cannot be made (a file is in the way): the
+    #      stock trees
+    setup
+    add_omarchy
+    use_overlay good
+    mkdir -p "$f/var/dtbs/linux-omarchy"
+    echo not-a-dir >"$ovd"
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ -f $ovd ]] && grep -qx "$om_stock" "$oc" &&
+      grep -q "could not write the overlaid trees" "$tmp/out"; then
+      ok "overlay: an overlaid directory that cannot be made gets the stock trees"
+    else bad "overlay mkdir failure (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 22f. what lands in the overlaid directory is not what was checked (here
+    #      a directory where romulus13 goes, which install writes into): the
+    #      stock trees, and the partial result is removed
+    setup
+    add_omarchy
+    use_overlay good
+    mkdir -p "$ovd/$r13"
+    STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd/$r13 && ! -e $ovd/$r15 ]] && grep -qx "$om_stock" "$oc" &&
+      grep -q "could not write the overlaid trees" "$tmp/out"; then
+      ok "overlay: a written tree that differs from the checked one gets the stock trees"
+    else bad "overlay partial write (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 23. after the cut-over (no linux-sl7): uki.conf names the overlaid trees,
+    #     no copy is written
+    setup
+    add_omarchy
+    use_overlay good
+    rm -rf "$f/modules/7.2.14-sl7" "$f/modules/7.2.15-sl7"
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ $(<"$f/writer.log") == "--install|$ovd|$f/etc/uki.conf" && ! -e $oc ]] &&
+      grep -qx "DeviceTreeAuto=$ovd/$r13 $ovd/$r15" "$f/etc/uki.conf" &&
+      [[ $(fdtget -t s "$ovd/$r13" "$ir" compatible 2>/dev/null) == st,vd55g0 ]]; then
+      ok "cut-over: uki.conf names the overlaid trees"
+    else bad "cut-over with overlay (rc $rc): $(cat "$tmp/out") $(cat "$f/writer.log" 2>/dev/null)"; fi
+
+    # 24. after the cut-over, the overlay removed: the overlaid trees go and the
+    #     writer is not run (Omarchy's own, before us, named its stock trees)
+    rm -f "$f/writer.log" "$f/overlay/romulus13-sl7.dtbo"
+    STUB_WRITE=1 HOOK_CALLER=limine-mkinitcpio-install run --boot-hook
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd && ! -e $f/writer.log ]]; then
+      ok "cut-over: without omarchy-sl7-dtbs nothing is written and the overlaid trees go"
+    else bad "cut-over overlay removal (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 25. after the cut-over, an overlay that does not apply: uki.conf is left
+    #     to Omarchy's writer
+    setup
+    add_omarchy
+    use_overlay unknownlabel
+    rm -rf "$f/modules/7.2.14-sl7" "$f/modules/7.2.15-sl7"
+    STUB_WRITE=1 run
+    rc=$?
+    if ((rc == 0)) && [[ ! -e $ovd && ! -e $f/writer.log ]] && grep -q "keeps Omarchy's stock trees" "$tmp/out"; then
+      ok "cut-over: an overlay that does not apply leaves uki.conf to Omarchy"
+    else bad "cut-over bad overlay (rc $rc): $(cat "$tmp/out")"; fi
+
+    # 26. --print names the overlay steps and writes nothing
+    setup
+    add_omarchy
+    use_overlay good
+    run --print
+    if [[ ! -e $ovd && ! -e $oc && ! -e $f/writer.log ]] && grep -q "apply $f/overlay/romulus13-sl7.dtbo" "$tmp/out" &&
+      grep -q "block for $ovd" "$tmp/out"; then
+      ok "--print: names the overlay, writes nothing"
+    else bad "--print overlay: $(cat "$tmp/out")"; fi
+    rm -rf "$f/modules/7.2.14-sl7" "$f/modules/7.2.15-sl7"
+    run --print
+    if [[ ! -e $ovd && ! -e $f/writer.log ]] && grep -q "write the device tree block in $f/etc/uki.conf for $ovd" "$tmp/out"; then
+      ok "--print after the cut-over: names the overlay, writes nothing"
+    else bad "--print cut-over overlay: $(cat "$tmp/out")"; fi
+  fi
+fi
 
 if ((failures)); then
   echo "$failures case(s) failed" >&2

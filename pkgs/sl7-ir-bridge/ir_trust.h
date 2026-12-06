@@ -14,6 +14,20 @@
  * omarchy-sl7-camera-dkms' vd55g (its README: "Safety revision"). */
 #define IR_MIN_SAFETY_REV 1
 
+/* linux-omarchy's own vd55g0 driver, by source. Omarchy patch 3006 (in
+ * linux-omarchy from 7.3.6-26) holds the strobe to Windows' timing while
+ * led_mode is on: exposure manual and at most 100 lines, frame at least 1750
+ * lines, limits first and strobe last at stream start and mid-stream. Every
+ * entry below is the srcversion (modinfo -F srcversion, the MD4 of the
+ * module's own source files; the kernel's CONFIG_MODULE_SRCVERSION_ALL=y
+ * exposes it as /sys/module/vd55g0/srcversion) of a vd55g0 build whose source
+ * was reviewed for that behaviour. A kernel update that keeps the source keeps
+ * the srcversion; any change to the driver's source changes it, and the gate
+ * refuses that driver until it is reviewed and added here. Space separated.
+ *   D8D774DA3503A5F69364596  linux-omarchy 7.3.6-29 (omacom/omarchy-pkgs
+ *                            b8959d8, vd55g0.c with patches 2167, 2168, 3006) */
+#define IR_VD55G0_TRUSTED_SRCVERSIONS "D8D774DA3503A5F69364596"
+
 /* 1 when the running kernel <release> is the linux-sl7 package's, 0 otherwise
  * (the gate then applies: fail closed). <how> (may be NULL) receives the
  * reason either way, for the log.
@@ -27,10 +41,20 @@ int ir_is_linux_sl7(const char *modules_root, const char *release, char *how, si
  * "<version>-<pkgrel>-sl7-ARCH", e.g. "7.2.15-31-sl7-ARCH". */
 int ir_release_is_linux_sl7(const char *release);
 
-/* 0 when the character device <rdev> (the sensor subdev node) is bound to the
- * i2c driver vd55g, that driver belongs to the module vd55g, and the module's
- * read-only parameter omarchy_sl7_ir_safety is an integer >= IR_MIN_SAFETY_REV.
- * Otherwise -EPERM, with the reason in <why>. */
-int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len);
+/* 0 when the character device <rdev> (the sensor subdev node) is bound to
+ * either
+ *  - the i2c driver vd55g of the module vd55g, whose read-only parameter
+ *    omarchy_sl7_ir_safety is an integer >= IR_MIN_SAFETY_REV
+ *    (omarchy-sl7-camera-dkms), or
+ *  - the i2c driver vd55g0 of the module vd55g0, whose srcversion is one of
+ *    IR_VD55G0_TRUSTED_SRCVERSIONS (linux-omarchy's own driver, reviewed).
+ * Otherwise -EPERM, with the reason in <why>. On success <how> (may be NULL)
+ * says which of the two it was. */
+int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len, char *how,
+			   size_t how_len);
+
+/* 1 when <srcversion> (no trailing newline) is listed in
+ * IR_VD55G0_TRUSTED_SRCVERSIONS, else 0. */
+int ir_vd55g0_srcversion_trusted(const char *srcversion);
 
 #endif

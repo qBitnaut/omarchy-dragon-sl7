@@ -1,9 +1,8 @@
 name: omarchy-sl7-dtbs
 
-# The Surface Laptop 7 device trees for Omarchy's own kernel. The package is
-# opt-in (nothing depends on it, and it conflicts with linux-sl7), so a run of
-# this workflow changes nothing on an installed laptop until someone installs
-# it on purpose. Path filters: it does not start the linux-sl7 build, and
+# The Surface Laptop 7 camera overlay for Omarchy's own kernel. The package is
+# opt-in (nothing depends on it), so a run of this workflow changes nothing on
+# an installed laptop until someone installs it on purpose. Path filters: it does not start the linux-sl7 build, and
 # pushes under pkgs/linux-sl7 do not start it.
 
 on:
@@ -48,10 +47,12 @@ jobs:
           persist-credentials: false
 
       # linux-omarchy-headers comes from Omarchy's edge channel inside the
-      # container. The script builds the package, which carries the default
-      # and the camera-dkms tree sets, and runs check-dtbs.sh (dtc compiles
-      # every tree, no st,leds or st,vd55g compatible, the private IR
-      # compatible, the camera defaults) on each set.
+      # container. The script builds the package and runs check-dtbs.sh on
+      # its overlay applied to linux-omarchy-dtbs' romulus13 from Omarchy's
+      # stable and edge channels (the IR sensor for vd55g0 with st,leds = 1,
+      # its rails and LED, CCI0 and CSIPHY0, the 12 MHz front camera, the
+      # PM8550 flash still disabled, Omarchy's QSPI binding, nothing else
+      # changed).
       - name: Build and check in ALARM container
         run: |
           set -euo pipefail
@@ -67,21 +68,25 @@ jobs:
           pkg=$(ls out/*.pkg.tar.zst | head -n1)
           tar -tf "$pkg" | sort > out/contents.txt
           cat out/contents.txt
-          grep -qx 'boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb' out/contents.txt
-          grep -qx 'boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus15.dtb' out/contents.txt
-          grep -qx 'boot/dtbs/omarchy-sl7-camera/qcom/x1e80100-microsoft-romulus13.dtb' out/contents.txt
-          grep -qx 'boot/dtbs/omarchy-sl7-camera/qcom/x1e80100-microsoft-romulus15.dtb' out/contents.txt
-          # Nothing but the two sets of two trees: no hook, script or unit that
-          # could act on an installed system.
-          if grep -vE '^(\.PKGINFO|\.BUILDINFO|\.MTREE|boot/|boot/dtbs/|boot/dtbs/(linux-omarchy|omarchy-sl7-camera)/|boot/dtbs/(linux-omarchy|omarchy-sl7-camera)/qcom/|boot/dtbs/(linux-omarchy|omarchy-sl7-camera)/qcom/x1e80100-microsoft-romulus1[35]\.dtb)$' out/contents.txt; then
+          grep -qx 'usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtbo' out/contents.txt
+          grep -qx 'usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtso' out/contents.txt
+          # Nothing but the overlay and its source: no tree in /boot, and no
+          # hook, script or unit that could act on an installed system.
+          if grep -vE '^(\.PKGINFO|\.BUILDINFO|\.MTREE|usr/|usr/share/|usr/share/omarchy-sl7-dtbs/|usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7\.dtbo|usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7\.dtso)$' out/contents.txt; then
             echo "unexpected files in the package" >&2
             exit 1
           fi
           mkdir x
           tar -C x -xf "$pkg" .PKGINFO
           cat x/.PKGINFO
-          grep -qx 'conflict = linux-sl7' x/.PKGINFO
-          grep -qx 'conflict = linux-omarchy-dtbs' x/.PKGINFO
+          # It installs next to linux-sl7 and linux-omarchy-dtbs.
+          if grep -qE '^(conflict|provides|replaces) = (linux-sl7|linux-omarchy-dtbs)' x/.PKGINFO; then
+            echo "the package must not conflict with, provide or replace linux-sl7 or linux-omarchy-dtbs" >&2
+            exit 1
+          fi
+          grep -qx 'depend = linux-omarchy-dtbs>=7.3-106' x/.PKGINFO
+          # A linux-omarchy whose vd55g0 limits the strobe (patch 3006).
+          grep -qx 'depend = linux-omarchy>=7.3.6-26' x/.PKGINFO
           if grep -q '^install' x/.PKGINFO; then
             echo "the package must not have an install script" >&2
             exit 1
@@ -90,7 +95,7 @@ jobs:
       - name: Summary, against Omarchy's own trees
         run: |
           {
-            echo "### omarchy-sl7-dtbs against linux-omarchy-dtbs, decompiled"
+            echo "### omarchy-sl7-dtbs: linux-omarchy-dtbs' romulus13 with the overlay, decompiled"
             for f in out/vs-omarchy-*.diff; do
               [ -f "$f" ] || continue
               echo
