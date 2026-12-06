@@ -1,0 +1,310 @@
+#!/bin/bash
+# omarchy-surface-sl7-kernel: choose the kernel Limine boots by default on the
+# Surface Laptop 7, and show what it is now.
+#
+#   omarchy-surface-sl7-kernel status                 (default; no root needed)
+#   sudo omarchy-surface-sl7-kernel linux-omarchy     Omarchy's kernel first,
+#                                                     linux-sl7 second
+#   sudo omarchy-surface-sl7-kernel linux-sl7         linux-sl7 first,
+#                                                     linux-omarchy second
+#   options: --dry-run (check and show, change nothing), --force (go on despite
+#   failed checks; for when you know better)
+#
+# What it does: rewrites BOOT_ORDER in /etc/default/limine (the file limine-entry-
+# tool reads last, so no drop-in, package or Omarchy's omarchy-defaults.conf can
+# override it) to "<chosen>, <the other of the two>, <the rest of the order as it
+# was>", making sure a "*" is in it (the linux-aarch64 rescue entry matches only
+# that, after both). Then it rebuilds the chosen kernel's boot image with
+# limine-mkinitcpio, which rewrites limine.conf in BOOT_ORDER order and runs the
+# boot pre-hooks (update-uki-dtbs: each kernel's UKI gets its own device trees,
+# whichever kernel is first). If the chosen kernel is not first in the menu
+# afterwards, the old BOOT_ORDER comes back and the old first kernel's image is
+# rebuilt. Compatible with "omarchy kernel set <kernel>", which keeps the order of
+# the rest. omarchy-surface-sl7's scriptlet leaves a BOOT_ORDER that names
+# linux-sl7 alone, so the choice survives package upgrades and Omarchy updates.
+#
+# Nothing here changes default_entry (Omarchy's limine.conf template points it at
+# the first kernel entry), the kernel command lines or the UKI configuration.
+set -euo pipefail
+
+limine_default=${OMARCHY_SL7_LIMINE_DEFAULT:-/etc/default/limine}
+limine_drop_ins=${OMARCHY_SL7_LIMINE_DROP_INS:-/etc/limine-entry-tool.d}
+limine_share=${OMARCHY_SL7_LIMINE_SHARE:-/usr/share/limine-entry-tool.d}
+limine_etc_conf=${OMARCHY_SL7_LIMINE_ETC_CONF:-/etc/limine-entry-tool.conf}
+modules_root=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
+uki_config=${OMARCHY_QUALCOMM_UKI_CONFIG:-/etc/kernel/uki.conf}
+omarchy_dtb_dir=${OMARCHY_SL7_OMARCHY_DTB_DIR:-/boot/dtbs/linux-omarchy/qcom}
+omarchy_uki_config=${OMARCHY_SL7_OMARCHY_UKI_CONFIG:-/etc/omarchy-surface-sl7/uki-linux-omarchy.conf}
+dt_overlay=${OMARCHY_SL7_DT_OVERLAY:-/usr/share/omarchy-sl7-dtbs/x1e80100-microsoft-romulus13-sl7.dtbo}
+overlaid_dtb_dir=${OMARCHY_SL7_OVERLAID_DTB_DIR:-/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy/qcom}
+mkinitcpio_cmd=${OMARCHY_SL7_LIMINE_MKINITCPIO:-limine-mkinitcpio}
+entry_tool=${OMARCHY_SL7_LIMINE_ENTRY_TOOL:-limine-entry-tool}
+boot_backend=${OMARCHY_SL7_BOOT_BACKEND:-omarchy-boot-backend}
+lock_file=${OMARCHY_SL7_KERNEL_LOCK:-/run/lock/omarchy-surface-sl7-kernel.lock}
+r13=x1e80100-microsoft-romulus13.dtb
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-surface-sl7-kernel [status | linux-omarchy | linux-sl7] [--dry-run] [--force]
+  status          the BOOT_ORDER in effect, the default kernel, what is installed (default)
+  linux-omarchy   make Omarchy's kernel the default; linux-sl7 stays second (needs root)
+  linux-sl7       make linux-sl7 the default; linux-omarchy stays second (needs root)
+  --dry-run       run the checks and show the new BOOT_ORDER; change nothing
+  --force         go on although a check failed
+EOF
+}
+
+# The kernels installed, by pkgbase (the name Limine's entries and BOOT_ORDER
+# use).
+installed_kernels() {
+  local f
+  for f in "$modules_root"/*/pkgbase; do
+    [[ -r $f ]] && printf '%s\n' "$(<"$f")"
+  done | sort -u
+}
+
+# The newest version directory of a pkgbase's kernel, or nothing.
+kernel_version() {
+  local pkgbase=$1 f vers=""
+  for f in "$modules_root"/*/pkgbase; do
+    [[ -r $f && $(<"$f") == "$pkgbase" ]] || continue
+    f=${f%/pkgbase}
+    vers+="${f##*/}"$'\n'
+  done
+  printf '%s' "$vers" | sed '/^$/d' | sort -V | tail -n 1
+}
+
+# BOOT_ORDER as limine-entry-tool sees it: its files are read in order and the
+# last assignment wins, so /etc/default/limine beats every drop-in.
+effective_order() {
+  local file value order="*, *fallback, Snapshots"
+  for file in "$limine_share"/*.conf "$limine_etc_conf" "$limine_drop_ins"/*.conf "$limine_default"; do
+    [[ -r $file ]] || continue
+    value=$(sed -nE "s/^[[:space:]]*BOOT_ORDER[[:space:]]*=[[:space:]]*[\"']?([^\"'#]*)[\"']?[[:space:]]*(#.*)?$/\1/p" "$file" | tail -n 1)
+    [[ -z $value ]] || order=$value
+  done
+  printf '%s\n' "$order"
+}
+
+# The first installed kernel a BOOT_ORDER pattern names. A wildcard pattern
+# that matches first leaves the choice to limine.conf's order: print "*".
+named_default() {
+  local pattern kernel
+  local -a patterns kernels
+  IFS=', ' read -ra patterns <<<"$(effective_order)"
+  mapfile -t kernels < <(installed_kernels)
+  for pattern in "${patterns[@]}"; do
+    for kernel in "${kernels[@]}"; do
+      # shellcheck disable=SC2053 # the pattern is a glob on purpose
+      if [[ $kernel == $pattern ]]; then
+        if [[ $pattern == *"*"* ]]; then echo "*"; else echo "$kernel"; fi
+        return 0
+      fi
+    done
+  done
+  return 0
+}
+
+# new_order <first> <second>: those two, then the rest of the effective order
+# as it was, with a "*" in it.
+new_order() {
+  local first=$1 second=$2 pattern star=0 out="$1, $2" pos="" rest=()
+  local -a patterns
+  IFS=', ' read -ra patterns <<<"$(effective_order)"
+  for pattern in "${patterns[@]}"; do
+    [[ -n $pattern && $pattern != "$first" && $pattern != "$second" ]] || continue
+    [[ $pattern == "*" ]] && star=1
+    rest+=("$pattern")
+  done
+  if ((!star)); then
+    # Before the entries Limine sorts last, or at the end.
+    local i
+    for i in "${!rest[@]}"; do
+      if [[ ${rest[$i]} == "*fallback" || ${rest[$i]} == "Snapshots" ]]; then
+        pos=$i
+        break
+      fi
+    done
+    if [[ -n $pos ]]; then
+      rest=("${rest[@]:0:pos}" "*" "${rest[@]:pos}")
+    else
+      rest+=("*")
+    fi
+  fi
+  for pattern in "${rest[@]}"; do
+    out+=", $pattern"
+  done
+  printf '%s\n' "$out"
+}
+
+# The first installed kernel in the boot menu ("├─ linux-omarchy" tree lines
+# under the OS entry), as Omarchy's own omarchy-kernel reads it.
+first_menu_kernel() {
+  local entry kernel
+  local -a kernels entries
+  mapfile -t kernels < <(installed_kernels)
+  mapfile -t entries < <("$entry_tool" --tree 2>/dev/null | sed -nE 's/^(├|└)─ (.*)$/\2/p')
+  for entry in "${entries[@]}"; do
+    for kernel in "${kernels[@]}"; do
+      if [[ $entry == "$kernel" ]]; then
+        echo "$entry"
+        return 0
+      fi
+    done
+  done
+  return 0
+}
+
+errors=()
+warnings=()
+err() { errors+=("$1"); }
+warn() { warnings+=("$1"); }
+
+# preflight <kernel>: what would leave the kernel unbootable or short of
+# hardware goes to errors, what only loses a feature to warnings.
+preflight() {
+  local target=$1 kver config backend
+  if command -v "$boot_backend" >/dev/null 2>&1; then
+    backend=$("$boot_backend" 2>/dev/null || true)
+    [[ -z $backend || $backend == limine ]] ||
+      err "the boot loader is $backend, not Limine; BOOT_ORDER does nothing there (omarchy kernel set $target)"
+  fi
+  kver=$(kernel_version "$target")
+  if [[ -z $kver ]]; then
+    err "$target is not installed (no $target module tree under $modules_root); installed: $(installed_kernels | paste -sd ' ')"
+    return 0
+  fi
+  if [[ $target == linux-omarchy ]]; then
+    if ! grep -qs 'iommu.passthrough=0' "$limine_drop_ins"/*.conf "$limine_default" 2>/dev/null; then
+      err "iommu.passthrough=0 is in no $limine_drop_ins drop-in (omarchy-surface-sl7-iommu.conf); linux-omarchy boots without working input, audio and Wi-Fi without it"
+    fi
+    config=$uki_config
+    [[ -f $omarchy_uki_config ]] && config=$omarchy_uki_config
+    if [[ ! -f $omarchy_dtb_dir/$r13 ]]; then
+      err "$omarchy_dtb_dir/$r13 is missing (install linux-omarchy-dtbs): linux-omarchy would boot linux-sl7's trees, with no touchpad or touchscreen"
+    fi
+    if [[ -f $dt_overlay && ! -f $overlaid_dtb_dir/$r13 ]]; then
+      warn "omarchy-sl7-dtbs is installed but its overlaid romulus13 is not in $overlaid_dtb_dir (run: sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs --print): no IR camera, no face unlock on linux-omarchy"
+    elif [[ ! -f $dt_overlay ]]; then
+      warn "omarchy-sl7-dtbs is not installed: linux-omarchy has no IR camera, so no face unlock (the password works)"
+    fi
+    if [[ -z $(find "$modules_root/$kver" \( -name 'v4l2loopback.ko' -o -name 'v4l2loopback.ko.*' \) 2>/dev/null | head -n 1) ]]; then
+      warn "no v4l2loopback module for linux-omarchy $kver (install linux-omarchy-v4l2loopback): sl7-ir-bridge, so face unlock, cannot create its IR camera device"
+    fi
+  else
+    config=$uki_config
+  fi
+  if ! grep -qs "$r13" "$config"; then
+    err "$config lists no $r13 (device tree block of the UKI); the machine resets at boot without it (run: sudo /usr/lib/omarchy-surface-sl7/update-uki-dtbs)"
+  fi
+  # The point of the two named kernels is a way back.
+  local other=linux-sl7
+  [[ $target == linux-sl7 ]] && other=linux-omarchy
+  if [[ -z $(kernel_version "$other") ]]; then
+    warn "$other is not installed: there is no second kernel after $target but the linux-aarch64 rescue entry"
+  fi
+  return 0
+}
+
+report_checks() {
+  local m
+  for m in "${errors[@]}"; do printf 'omarchy-surface-sl7-kernel: ERROR: %s\n' "$m" >&2; done
+  for m in "${warnings[@]}"; do printf 'omarchy-surface-sl7-kernel: WARNING: %s\n' "$m" >&2; done
+}
+
+show_status() {
+  local order def running pkg
+  order=$(effective_order)
+  def=$(named_default)
+  echo "BOOT_ORDER in effect: $order"
+  case $def in
+  "") echo "Default kernel:       none of the installed kernels is named by BOOT_ORDER" ;;
+  "*") echo "Default kernel:       not named: the first pattern that matches is a wildcard, so limine.conf's order decides (the linux-aarch64 rescue may lead)" ;;
+  *) echo "Default kernel:       $def ($(kernel_version "$def"))" ;;
+  esac
+  local kernel
+  while IFS= read -r kernel; do
+    echo "Installed:            $kernel ($(kernel_version "$kernel"))"
+  done < <(installed_kernels)
+  pkg=$(cat "$modules_root/$(uname -r)/pkgbase" 2>/dev/null || true)
+  running=${pkg:-unknown}
+  echo "Running:              $running ($(uname -r))"
+  if [[ -n $def && $def != "*" && $def != "$running" ]]; then
+    echo "The next boot is $def, not the running kernel."
+  fi
+}
+
+do_switch() {
+  local target=$1 dry=$2 force=$3 other order previous backup lock
+  other=linux-sl7
+  [[ $target == linux-sl7 ]] && other=linux-omarchy
+  preflight "$target"
+  report_checks
+  if ((${#errors[@]} && !force)); then
+    echo "omarchy-surface-sl7-kernel: nothing changed; fix the above or use --force" >&2
+    exit 1
+  fi
+  order=$(new_order "$target" "$other")
+  if ((dry)); then
+    echo "dry run: BOOT_ORDER=\"$order\" would be written to $limine_default, then: $mkinitcpio_cmd $target"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$lock_file")" 2>/dev/null || true
+  exec {lock}>"$lock_file"
+  flock "$lock"
+  touch "$limine_default"
+  previous=$(first_menu_kernel)
+  if [[ $(sed -nE "s/^[[:space:]]*BOOT_ORDER[[:space:]]*=[[:space:]]*[\"']?([^\"'#]*)[\"']?[[:space:]]*(#.*)?$/\1/p" "$limine_default" | tail -n 1) == "$order" &&
+    $previous == "$target" ]]; then
+    echo "omarchy-surface-sl7-kernel: $target is already the default ($order)"
+    return 0
+  fi
+  backup=$(mktemp)
+  cp "$limine_default" "$backup"
+  if sed -i -E -e '/^[[:space:]]*BOOT_ORDER[[:space:]]*=/d' -e '$a\' "$limine_default" &&
+    printf 'BOOT_ORDER="%s"\n' "$order" >>"$limine_default" &&
+    "$mkinitcpio_cmd" "$target" && [[ $(first_menu_kernel) == "$target" ]]; then
+    rm -f "$backup"
+  else
+    cat "$backup" >"$limine_default"
+    rm -f "$backup"
+    # A rebuild that failed late may already have reordered the menu.
+    if [[ -n $previous && $previous != "$target" && $(first_menu_kernel) != "$previous" ]]; then
+      "$mkinitcpio_cmd" "$previous" || true
+    fi
+    echo "omarchy-surface-sl7-kernel: ERROR: $target did not become the first boot entry; the previous BOOT_ORDER is restored." >&2
+    exit 1
+  fi
+  echo "omarchy-surface-sl7-kernel: $target is now the default boot entry ($limine_default)"
+  echo "  BOOT_ORDER=\"$order\""
+  echo "  Reboot to use it. Check first: sudo sl7-doctor | grep -E 'BOOT_ORDER|kernel trial'"
+  echo "  Back: sudo omarchy-surface-sl7-kernel $other, or pick $other in the Limine menu (tap an arrow key at the Surface logo)."
+}
+
+cmd=status dry=0 force=0
+for arg in "$@"; do
+  case $arg in
+  status | linux-omarchy | linux-sl7) cmd=$arg ;;
+  --dry-run) dry=1 ;;
+  --force) force=1 ;;
+  -h | --help | help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+  esac
+done
+
+if [[ $cmd == status ]]; then
+  show_status
+  exit 0
+fi
+if ((EUID != 0)) && ((!dry)) && [[ -z ${OMARCHY_SL7_KERNEL_NOROOT:-} ]]; then
+  echo "omarchy-surface-sl7-kernel: run as root: sudo omarchy-surface-sl7-kernel $cmd" >&2
+  exit 1
+fi
+do_switch "$cmd" "$dry" "$force"

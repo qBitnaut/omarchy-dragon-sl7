@@ -82,10 +82,10 @@ elif [[ -r $dt_marker ]]; then
   fi
 elif grep -qx linux-omarchy "$modules_root/$kernel/pkgbase" 2>/dev/null &&
   grep -lx linux-sl7 "$modules_root"/*/pkgbase >/dev/null 2>&1; then
-  # The side-by-side trial: Omarchy's kernel booted once with its own stock
-  # trees (linux-omarchy-dtbs) while linux-sl7 stays installed and default.
+  # The side-by-side setup: Omarchy's kernel booted with its own stock
+  # trees (linux-omarchy-dtbs) while linux-sl7 stays installed.
   # Those trees have no IR camera; the kernel-trial block checks the rest.
-  warn "kernel trial: running linux-omarchy ($kernel) with Omarchy's stock device tree (no omarchy-sl7-dtbs marker): no IR camera, no face unlock (install omarchy-sl7-dtbs for them); linux-sl7 stays the default"
+  warn "kernel trial: running linux-omarchy ($kernel) with Omarchy's stock device tree (no omarchy-sl7-dtbs marker): no IR camera, no face unlock (install omarchy-sl7-dtbs for them)"
 else
   fail "running kernel is $kernel: not linux-sl7 and the device tree lacks the omarchy-sl7-dtbs marker ($dt_marker)"
 fi
@@ -328,11 +328,91 @@ else
 fi
 # END boot-backend
 
-if grep -Eq '^[[:space:]]*BOOT_ORDER="?linux-sl7([ ,"]|$)' "$limine_default" 2>/dev/null; then
-  pass "BOOT_ORDER starts with linux-sl7"
+# Boot order. The default kernel is the first installed one BOOT_ORDER names
+# (omarchy-surface-sl7-kernel switches it): linux-sl7 and linux-omarchy are both
+# fine, and both must come before the linux-aarch64 rescue entry, which the
+# order's "*" matches. Advisory only: whichever is first, the others are in the
+# menu.
+# BEGIN boot-order
+bo_modules=${OMARCHY_SL7_MODULES_DIR:-/usr/lib/modules}
+bo_share=${OMARCHY_SL7_LIMINE_SHARE:-/usr/share/limine-entry-tool.d}
+bo_etc_conf=${OMARCHY_SL7_LIMINE_ETC_CONF:-/etc/limine-entry-tool.conf}
+bo_drop_ins=${OMARCHY_SL7_LIMINE_DROP_INS:-/etc/limine-entry-tool.d}
+bo_om_dtb=${OMARCHY_SL7_OMARCHY_DTB_DIR:-/boot/dtbs/linux-omarchy/qcom}
+bo_switch="sudo omarchy-surface-sl7-kernel linux-sl7 (or linux-omarchy)"
+bo_order="*, *fallback, Snapshots"
+for bo_f in "$bo_share"/*.conf "$bo_etc_conf" "$bo_drop_ins"/*.conf "$limine_default"; do
+  [[ -r $bo_f ]] || continue
+  bo_v=$(sed -nE "s/^[[:space:]]*BOOT_ORDER[[:space:]]*=[[:space:]]*[\"']?([^\"'#]*)[\"']?[[:space:]]*(#.*)?$/\1/p" "$bo_f" | tail -n 1)
+  [[ -z $bo_v ]] || bo_order=$bo_v
+done
+IFS=', ' read -ra bo_patterns <<<"$bo_order"
+bo_installed=()
+for bo_f in "$bo_modules"/*/pkgbase; do
+  [[ -r $bo_f ]] && bo_installed+=("$(<"$bo_f")")
+done
+# bo_first: the first installed kernel a pattern names ("*" when a wildcard
+# matches before any name). bo_pos[k]: the index of the first pattern that
+# matches kernel k. bo_rescue_at: the index of the first pattern that matches
+# linux-aarch64, the rescue kernel ("*" or its own name).
+bo_first=""
+declare -A bo_pos=()
+bo_rescue_at=""
+bo_i=0
+for bo_p in "${bo_patterns[@]}"; do
+  # shellcheck disable=SC2053 # BOOT_ORDER patterns are globs
+  if [[ -z $bo_rescue_at && linux-aarch64 == $bo_p ]]; then
+    bo_rescue_at=$bo_i
+  fi
+  for bo_k in "${bo_installed[@]}"; do
+    # shellcheck disable=SC2053 # BOOT_ORDER patterns are globs
+    if [[ $bo_k == $bo_p ]]; then
+      if [[ -z $bo_first ]]; then
+        if [[ $bo_p == *"*"* ]]; then bo_first="*"; else bo_first=$bo_k; fi
+      fi
+      [[ -n ${bo_pos[$bo_k]:-} ]] || bo_pos[$bo_k]=$bo_i
+    fi
+  done
+  bo_i=$((bo_i + 1))
+done
+bo_running=$(cat "$bo_modules/$kernel/pkgbase" 2>/dev/null)
+if [[ -z $bo_first ]]; then
+  warn "BOOT_ORDER ($bo_order) matches no installed kernel; limine.conf's order decides ($limine_default); $bo_switch"
+elif [[ $bo_first == "*" ]]; then
+  warn "BOOT_ORDER ($bo_order) names no kernel before a wildcard: the first entry is whichever limine.conf lists first, and the linux-aarch64 rescue entry may lead; $bo_switch"
+elif [[ $bo_first == linux-aarch64 ]]; then
+  warn "BOOT_ORDER ($bo_order) puts the linux-aarch64 rescue kernel first (no touchpad, no SL7 device trees); $bo_switch"
 else
-  fail "BOOT_ORDER does not start with linux-sl7 ($limine_default)"
+  bo_late=""
+  for bo_k in linux-sl7 linux-omarchy; do
+    [[ " ${bo_installed[*]} " == *" $bo_k "* ]] || continue
+    if [[ -n $bo_rescue_at ]] && ((${bo_pos[$bo_k]:-$bo_rescue_at} >= bo_rescue_at)); then
+      bo_late+=" $bo_k"
+    fi
+  done
+  if [[ -n $bo_late ]]; then
+    warn "BOOT_ORDER ($bo_order) does not name${bo_late} before the wildcard that also matches the linux-aarch64 rescue kernel, so it may come after it; $bo_switch"
+  else
+    pass "BOOT_ORDER ($bo_order): the default kernel is $bo_first; linux-sl7 and linux-omarchy (when installed) come before the rescue kernel"
+  fi
+  if [[ -n $bo_running && $bo_running != "$bo_first" ]]; then
+    printf 'INFO  default kernel %s, running %s (a different entry was booted, or the order changed since: reboot to use the default)\n' "$bo_first" "$bo_running"
+  fi
+  if [[ $bo_first == linux-omarchy ]]; then
+    bo_ov=""
+    for bo_f in "$bo_modules"/*/pkgbase; do
+      [[ -r $bo_f && $(<"$bo_f") == linux-omarchy ]] && bo_ov=${bo_f%/pkgbase}
+    done
+    if [[ ! -f $bo_om_dtb/x1e80100-microsoft-romulus13.dtb ]]; then
+      warn "linux-omarchy is the default kernel but $bo_om_dtb/x1e80100-microsoft-romulus13.dtb is missing (linux-omarchy-dtbs): no touchpad or touchscreen on it; boot linux-sl7 from the menu, or $bo_switch"
+    fi
+    if [[ -x ${SL7_IR_BRIDGE_BIN:-/usr/bin/sl7-ir-bridge} && -n $bo_ov ]] &&
+      [[ -z $(find "$bo_ov" \( -name 'v4l2loopback.ko' -o -name 'v4l2loopback.ko.*' \) 2>/dev/null | head -n 1) ]]; then
+      warn "linux-omarchy is the default kernel but ${bo_ov##*/} has no v4l2loopback module (install linux-omarchy-v4l2loopback): face unlock cannot create its IR camera device"
+    fi
+  fi
 fi
+# END boot-order
 
 # UKI device trees. Omarchy's omarchy-update-qualcomm-device-trees writes the
 # block; while linux-sl7 is installed, update-uki-dtbs has it list

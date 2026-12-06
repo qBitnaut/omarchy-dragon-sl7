@@ -3,12 +3,18 @@
 # other entry (linux-aarch64 stays as a later, rescue entry). /etc/default/limine
 # is read after limine-entry-tool.d drop-ins, so a drop-in cannot do this.
 # Idempotent. Does nothing if the file does not exist yet.
+#
+# This is the package default for a machine that has no choice recorded. Once
+# BOOT_ORDER names linux-sl7 anywhere, the order is the user's
+# (omarchy-surface-sl7-kernel, or "omarchy kernel set", which keeps the tokens):
+# the scriptlet runs this on every upgrade, and must not move linux-omarchy back
+# behind linux-sl7.
 set -euo pipefail
 
 conf=${OMARCHY_SL7_LIMINE_DEFAULT:-/etc/default/limine}
 [[ -f $conf ]] || exit 0
 
-if grep -Eq '^[[:space:]]*BOOT_ORDER="?linux-sl7([ ,"]|$)' "$conf"; then
+if grep -Eq '^[[:space:]]*BOOT_ORDER="?([^"#]*[ ,])?linux-sl7([ ,"]|$)' "$conf"; then
   exit 0
 fi
 
