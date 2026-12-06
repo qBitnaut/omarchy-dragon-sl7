@@ -73,25 +73,38 @@ enabling `msm_csiphy0 -> msm_csid0` fails with EBUSY and face unlock times out.
 The bridge therefore defaults to `msm_csiphy0 -> msm_csid1 -> msm_vfe1_rdi0`
 (`/dev/video6` on the SL7 today; always resolved by entity name, never by
 number). csid0/vfe0 and csid1/vfe1 are the FULL CAMSS blocks; csid2 and up and
-vfe2 and up are LITE blocks. Verified on the SL7 (0.1.0-5): the lite route
-`msm_csid2 -> msm_vfe2_rdi0` sets up without error but delivers 0 frames, while
-`msm_csid1 -> msm_vfe1_rdi0` streams at 18.6 fps with lit frames. Automatic
-selection therefore tries csid1/vfe1 first, then the other full blocks
-(csid0/vfe0) only if free, and the lite blocks last as a last resort.
+vfe2 and up are LITE blocks. On this CAMSS a CSID hands its buffer-done
+interrupt to the VFE with the same index (and a VFE asks the CSID with its own
+index for register updates), so only matched pairs, `msm_csidN -> msm_vfeN_rdi0`,
+can deliver frames: a crossed pair such as `msm_csid2 -> msm_vfe1_rdi0` or
+`msm_csid1 -> msm_vfe3_rdi0` sets up fine and stays dark. Verified on the SL7
+(0.1.0-5): the lite route `msm_csid2 -> msm_vfe2_rdi0` sets up without error but
+delivers 0 frames, while `msm_csid1 -> msm_vfe1_rdi0` streams at 18.6 fps with
+lit frames. Automatic selection therefore tries csid1/vfe1 first, then the
+other full pair (csid0/vfe0) only if free, and the lite pairs last as a last
+resort; crossed pairs are never candidates (since 0.1.0-14).
 `IR_CSID` and `IR_VFE_RDI` in `/etc/sl7-ir-bridge.conf` change the preferred
-route. The bridge touches only links on its own path (sources `msm_csiphy0`,
-its CSID and its RDI); it never changes anything involving `msm_csiphy4` or
-another camera's CSID/VFE. If the configured CSID sink or RDI is already
-enabled for another source (libcamera moved, or the setting was changed), it
-picks the next free CSID/VFE combination in that order and logs `IR route: ...`.
-No-frame fallback: if a route sets up but delivers no frame within 2 s (or the
-session ends with 0 frames after 1.5 s or more), the bridge logs a WARN naming
-the route, marks it bad until the daemon restarts, and the next session uses the
-next candidate. If every candidate has been marked bad, the configured route is
-used again. Sessions that deliver frames are not affected. The start up cleanup
-of leftover links is limited to the same path. After an update and a reboot,
-`media-ctl -p` shows the IR sensor on `msm_csid1` / `msm_vfe1_rdi0` and the RGB
-camera on `msm_csid0` / `msm_vfe0_rdi0`; the journal has no EBUSY.
+route (used as given, crossed or not). The bridge touches only links on its own
+path (sources `msm_csiphy0`, its CSID and its RDI); it never changes anything
+involving `msm_csiphy4` or another camera's CSID/VFE. Before every session (and
+at start up) it releases links left enabled on that path: links from
+`msm_csiphy0`, the CSID -> VFE links of a CSID it feeds, and those of the
+configured CSID while nothing else feeds its sink (a dead leftover that would
+otherwise make the configured route look taken). A link that is in use stays.
+If the configured CSID sink or RDI is then still enabled for another source
+(libcamera moved, or the setting was changed), it picks the next free pair in
+that order and logs `IR route: ...` with the link that is in the way.
+No-frame retry: if a route sets up but delivers no frame within 2 s (or the
+session ends with 0 frames after 1.5 s or more), the bridge logs a diagnosis
+(the CSIPHY, CSID and VFE interrupt counts during the session, the enabled
+links around the IR path, and which processes hold its nodes; at INFO for the
+first 5 per run) and retries the same route 0.5 s later. Only after 3 such
+sessions in a row is the route set aside, for 5 minutes, and the next session
+uses the next candidate; a frame clears the count. If every candidate is set
+aside, the configured route is used again. Sessions that deliver frames are not
+affected. After an update and a reboot, `media-ctl -p` shows the IR sensor on
+`msm_csid1` / `msm_vfe1_rdi0` and the RGB camera on `msm_csid0` /
+`msm_vfe0_rdi0`; the journal has no EBUSY.
 
 Session cap: one CAMSS streaming session lasts at most 10 s (`IR_SESSION_MAX_MS`,
 clamped to 10000). After that the bridge stops the stream, logs it, and waits for

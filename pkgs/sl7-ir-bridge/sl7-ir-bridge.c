@@ -65,11 +65,17 @@
 #define V4L2LOOPBACK_EVENT_CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08E00000 + 1)
 
 #define LOOPBACK_WAIT_MS 60000
-/* A route that set up but delivers nothing in this long is marked bad. */
+/* A route that set up but delivers nothing in this long counts a no-frame try. */
 #define FIRST_FRAME_TIMEOUT_MS 2000
 #define FRAME_GAP_TIMEOUT_MS 1500
 #define RETRY_MS 5000
 #define NO_FRAME_BAD_MS 1500
+/* A route that delivered nothing but gets another try: retry it soon, while
+ * the consumer is still waiting (at most IR_ROUTE_BAD_AFTER tries in a row). */
+#define NO_FRAME_RETRY_MS 500
+/* The no-frame diagnosis (ir_camss_diagnose) is logged at INFO this many
+ * times per daemon run, then at debug level. */
+#define NO_FRAME_DIAG_MAX 5
 #define RETRY_MAX_SHIFT 2	/* retry delay 5 s, 10 s, 20 s, then stays at 20 s */
 #define CAPPED_RESYNC_MS 1000
 #define MAX_LB_ERRORS 100
@@ -95,6 +101,8 @@ struct bridge {
 	bool running;	/* CAMSS is streaming */
 	bool capped;	/* session cap hit: wait for a fresh consumer start */
 	bool seen_frame;
+	bool route_retry;	/* the last no-frame route gets another try soon */
+	unsigned no_frame_diags;	/* diagnoses logged at INFO so far */
 	int64_t t_start, t_last_frame, t_first_frame, stop_at, retry_at, resync_at;
 	unsigned start_failures;	/* consecutive failed session starts */
 	int64_t busy_since;	/* first of the consecutive EBUSY starts, 0 = none */
@@ -289,13 +297,20 @@ static void session_stop(struct bridge *b, const char *reason)
 	int64_t now = ir_now_ms();
 	double secs = (double)(now - b->t_start) / 1000.0;
 
-	/* No frame in the whole session, and long enough that the route (not a
-	 * quick consumer exit) is at fault: use the next candidate next time. */
-	if (b->frames == 0 && !b->seen_frame && now - b->t_start >= NO_FRAME_BAD_MS)
-		ir_camss_mark_bad(&b->cam);
 	/* The emitter goes dark first, then the stream and the sensor stop. */
 	ir_emitter_post_stream(&b->cam);
 	ir_camss_stop(&b->cam);
+	/* No frame in the whole session, and long enough that the route (not a
+	 * quick consumer exit) is at fault: log what tells the causes apart,
+	 * then retry the route, or after IR_ROUTE_BAD_AFTER such sessions in a
+	 * row set it aside and use the next candidate. */
+	b->route_retry = false;
+	if (b->frames == 0 && !b->seen_frame && now - b->t_start >= NO_FRAME_BAD_MS) {
+		ir_camss_diagnose(&b->cam, b->no_frame_diags < NO_FRAME_DIAG_MAX ? IR_LOG_INFO :
+						  IR_LOG_DEBUG);
+		b->no_frame_diags++;
+		b->route_retry = !ir_camss_route_failed(b->cam.csid_name, b->cam.rdi_name, now);
+	}
 	ir_camss_close(&b->cam);
 	b->running = false;
 	b->stop_at = -1;
@@ -325,6 +340,10 @@ static int session_start(struct bridge *b)
 	char why[200];
 	int rc;
 
+	/* Start from a clean IR path: links left enabled by an earlier session,
+	 * a killed run or another tool (the bridge's own path only; links in use
+	 * stay). Left behind, they can make the configured route look taken. */
+	ir_camss_release_stale();
 	ir_camss_init(&b->cam);
 	rc = ir_camss_open(&b->cam, IR_WIDTH, IR_HEIGHT);
 	if (rc < 0)
@@ -473,7 +492,7 @@ static void tick(struct bridge *b, int64_t now)
 			b->resync_at = now + CAPPED_RESYNC_MS;
 		} else if (now - b->t_last_frame > limit) {
 			session_stop(b, "no frames from CAMSS");
-			b->retry_at = now + RETRY_MS;
+			b->retry_at = now + (b->route_retry ? NO_FRAME_RETRY_MS : RETRY_MS);
 		}
 	}
 }
@@ -527,6 +546,7 @@ static int pump_frames(struct bridge *b)
 			}
 			if (!b->seen_frame) {
 				b->seen_frame = true;
+				ir_camss_route_ok(b->cam.csid_name, b->cam.rdi_name);
 				ir_log(IR_LOG_INFO, "first frame after %lld ms",
 				       (long long)(ir_now_ms() - b->t_start));
 			}
