@@ -440,9 +440,56 @@ static void test_linux_sl7(void)
 	drop();
 }
 
+/* ir_sensor_is_vd55g0: the bound driver's name and bus only, not trust. */
+static void test_is_vd55g0(void)
+{
+	fresh();
+	node("i2c", "vd55g0");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 1);
+	/* no module link or srcversion needed: an untrusted vd55g0 is still one */
+	module("i2c", "vd55g0", "vd55g0", NULL);
+	srcversion("vd55g0", "0123456789ABCDEF0123456\n");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 1);
+	CHECK(ir_sensor_is_vd55g0(root, makedev(81, 4)) == 0);
+	CHECK(ir_sensor_is_vd55g0(NULL, RDEV) == 0);
+	drop();
+
+	/* linux-sl7's and the DKMS driver are vd55g: not vd55g0 */
+	fresh();
+	node("i2c", "vd55g");
+	module("i2c", "vd55g", "vd55g", "1\n");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+
+	fresh();
+	node("i2c", "vd55g1");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+
+	fresh();
+	node("platform", "vd55g0");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+
+	fresh();
+	node("i2c", NULL);
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+
+	fresh();
+	node("i2c", "dangling");
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+
+	fresh();
+	CHECK(ir_sensor_is_vd55g0(root, RDEV) == 0);
+	drop();
+}
+
 int main(void)
 {
 	test_driver_gate();
+	test_is_vd55g0();
 	test_linux_sl7();
 	if (fails) {
 		fprintf(stderr, "%d check(s) failed\n", fails);

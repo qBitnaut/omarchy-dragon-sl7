@@ -53,6 +53,13 @@ int ir_release_is_linux_sl7(const char *release);
 int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len, char *how,
 			   size_t how_len);
 
+/* 1 when the character device <rdev> (the sensor subdev node) is bound to the
+ * i2c driver vd55g0 (linux-omarchy's own driver), whatever its module or
+ * source, else 0. Not a trust decision (that is ir_sensor_driver_check()): it
+ * only selects the quick first-frame restarts in sl7-ir-bridge.c, which are
+ * measured on that driver alone. */
+int ir_sensor_is_vd55g0(const char *sysroot, dev_t rdev);
+
 /* 1 when <srcversion> (no trailing newline) is listed in
  * IR_VD55G0_TRUSTED_SRCVERSIONS, else 0. */
 int ir_vd55g0_srcversion_trusted(const char *srcversion);
