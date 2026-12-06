@@ -11,6 +11,23 @@
 /* No-frame sessions in a row before a route is set aside, and for how long. */
 #define IR_ROUTE_BAD_AFTER 3
 #define IR_ROUTE_BAD_HOLD_MS (5 * 60 * 1000)
+/* A no-frame session whose CSID raised at most this many interrupts got no
+ * data from the sensor (the CSID interrupts once per frame). */
+#define IR_CSID_SILENT_MAX 4
+
+/* First-frame timeouts. A session that has no frame this long after STREAMON
+ * is stopped. IR_FIRST_FRAME_MS is the default. On linux-omarchy's vd55g0 a
+ * cold start intermittently delivers nothing (CSID ~0 interrupts) while a
+ * good start has its first frame 3-5 ms after STREAMON, so there the first
+ * IR_QUICK_ATTEMPTS sessions of a consumer start wait IR_FIRST_FRAME_QUICK_MS
+ * only and are restarted IR_QUICK_SETTLE_MS after STREAMOFF, as long as the
+ * attempt ends within IR_QUICK_BUDGET_MS of the consumer start (howdy-next
+ * gives up after 4 s). */
+#define IR_FIRST_FRAME_MS 2000
+#define IR_FIRST_FRAME_QUICK_MS 300
+#define IR_QUICK_SETTLE_MS 150
+#define IR_QUICK_ATTEMPTS 4
+#define IR_QUICK_BUDGET_MS 2500
 
 /* One candidate IR route: the CSID and the VFE RDI entity the path may use. */
 struct ir_route {
@@ -60,8 +77,22 @@ void ir_camss_configure(const char *csid, const char *rdi);
  * picked for IR_ROUTE_BAD_HOLD_MS unless no other candidate is left, and a
  * WARN names it. */
 int ir_camss_route_failed(const char *csid, const char *rdi, int64_t now);
-/* The route delivered a frame: clear its no-frame count and any bad mark. */
+/* The route delivered a frame: clear its no-frame count and any bad mark,
+ * and remember it for ir_camss_route_proven(). */
 void ir_camss_route_ok(const char *csid, const char *rdi);
+/* Has the route delivered a frame at any time in this daemon run? */
+int ir_camss_route_proven(const char *csid, const char *rdi);
+/* A no-frame session on route csid / rdi whose CSID raised csid_irqs
+ * interrupts (-1: unknown): 1 when it is not to be counted against the route
+ * (ir_camss_route_failed()), because the sensor sent nothing (0 to
+ * IR_CSID_SILENT_MAX interrupts) on a route that has delivered frames in this
+ * run, so another route would not help. Else 0. */
+int ir_camss_sensor_silent(const char *csid, const char *rdi, long long csid_irqs);
+/* The first-frame timeout for a session that starts since_want_ms after the
+ * consumer started, after quick_done quick attempts of this consumer start
+ * gave no frame. quick_sensor: the sensor is bound to vd55g0. Returns
+ * IR_FIRST_FRAME_QUICK_MS or IR_FIRST_FRAME_MS. */
+int ir_first_frame_timeout(int quick_sensor, unsigned quick_done, long long since_want_ms);
 /* Is the route set aside at time now? */
 int ir_camss_route_bad(const char *csid, const char *rdi, int64_t now);
 /* Candidate routes from the CAMSS entity names: the configured route first,
@@ -74,6 +105,9 @@ unsigned ir_camss_route_candidates(const char *const *names, unsigned nnames, in
  * the causes apart: the CSIPHY / CSID / VFE interrupt counts during the
  * session, the enabled links around the IR path, and who holds its nodes. */
 void ir_camss_diagnose(const struct ir_camss *c, int prio);
+/* The CSID's interrupts since STREAMON (before ir_camss_close()), -1 when
+ * unknown. */
+long long ir_camss_csid_irqs(const struct ir_camss *c);
 /* Interrupt bookkeeping (pure, for the unit tests): does an IRQ "actions"
  * list (comma separated, as in /sys/kernel/irq/N/actions) name the CAMSS
  * block <name> (an action "<device>_<name>")? And the sum of a per_cpu_count

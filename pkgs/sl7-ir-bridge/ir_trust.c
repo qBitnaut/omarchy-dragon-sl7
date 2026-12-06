@@ -218,6 +218,18 @@ static int vd55g0_check(const char *drv, char *why, size_t why_len, char *how, s
 	return 0;
 }
 
+int ir_sensor_is_vd55g0(const char *sysroot, dev_t rdev)
+{
+	char path[PATH_MAX], drv[PATH_MAX];
+
+	if (!sysroot || snprintf(path, sizeof(path), "%s/dev/char/%u:%u/device/driver", sysroot,
+				 major(rdev), minor(rdev)) >= (int)sizeof(path))
+		return 0;
+	if (!realpath(path, drv))
+		return 0;
+	return has_suffix(drv, "/bus/i2c/drivers/vd55g0");
+}
+
 int ir_sensor_driver_check(const char *sysroot, dev_t rdev, char *why, size_t why_len, char *how,
 			   size_t how_len)
 {

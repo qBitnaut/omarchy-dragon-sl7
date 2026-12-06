@@ -309,6 +309,7 @@ static unsigned name_index(const char *name, const char *fmt)
 struct route_state {
 	struct ir_route r;
 	unsigned fails;	/* no-frame sessions in a row */
+	int ever_ok;	/* delivered a frame in this daemon run */
 	int bad;
 	int64_t bad_since;
 };
@@ -370,7 +371,8 @@ int ir_camss_route_failed(const char *csid, const char *rdi, int64_t now)
 
 void ir_camss_route_ok(const char *csid, const char *rdi)
 {
-	struct route_state *st = rstate_get(csid, rdi, 0);
+	/* created here too: ir_camss_route_proven() remembers it */
+	struct route_state *st = rstate_get(csid, rdi, 1);
 
 	if (!st)
 		return;
@@ -378,6 +380,29 @@ void ir_camss_route_ok(const char *csid, const char *rdi)
 		ir_log(IR_LOG_INFO, "IR route %s / %s delivers frames again", csid, rdi);
 	st->fails = 0;
 	st->bad = 0;
+	st->ever_ok = 1;
+}
+
+int ir_camss_route_proven(const char *csid, const char *rdi)
+{
+	const struct route_state *st = rstate_get(csid, rdi, 0);
+
+	return st && st->ever_ok;
+}
+
+int ir_camss_sensor_silent(const char *csid, const char *rdi, long long csid_irqs)
+{
+	return csid_irqs >= 0 && csid_irqs <= IR_CSID_SILENT_MAX && ir_camss_route_proven(csid, rdi);
+}
+
+int ir_first_frame_timeout(int quick_sensor, unsigned quick_done, long long since_want_ms)
+{
+	if (since_want_ms < 0)
+		since_want_ms = 0;
+	if (quick_sensor && quick_done < IR_QUICK_ATTEMPTS &&
+	    since_want_ms + IR_FIRST_FRAME_QUICK_MS <= IR_QUICK_BUDGET_MS)
+		return IR_FIRST_FRAME_QUICK_MS;
+	return IR_FIRST_FRAME_MS;
 }
 
 /* Preference of a CSID or VFE index: 1 is the IR camera's FULL block, 0 the
@@ -1497,6 +1522,13 @@ void ir_camss_diagnose(const struct ir_camss *c, int prio)
 	for (line = n > 0 ? strtok_r(holders, "\n", &save) : NULL; line;
 	     line = strtok_r(NULL, "\n", &save))
 		ir_log(prio, "no-frame diagnosis: %s", line);
+}
+
+long long ir_camss_csid_irqs(const struct ir_camss *c)
+{
+	long long now_irq = irq_count(c->csid_name);
+
+	return (now_irq >= 0 && c->irq_start[1] >= 0) ? now_irq - c->irq_start[1] : -1;
 }
 
 int ir_camss_queue(struct ir_camss *c, unsigned index)

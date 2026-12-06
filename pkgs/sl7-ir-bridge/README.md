@@ -18,7 +18,7 @@ picture), and it needs media links and pad formats set first.
 | `/usr/lib/systemd/system/sl7-ir-bridge.service` | started at boot, idle, sandboxed |
 | `/usr/lib/modules-load.d/sl7-ir-bridge.conf` | loads `v4l2loopback` at boot |
 | `/usr/lib/modprobe.d/sl7-ir-bridge.conf` | `devices=1 video_nr=42 card_label="SL7 IR Camera" exclusive_caps=1 max_buffers=4` (override in `/etc/modprobe.d/`) |
-| `/usr/lib/udev/rules.d/71-sl7-ir-bridge.rules` | `/dev/v4l/by-id/sl7-ir-camera`, group `video`, mode 0660, `uaccess` |
+| `/usr/lib/udev/rules.d/71-sl7-ir-bridge.rules` | `/dev/v4l/by-id/sl7-ir-camera`, group `video`, mode 0660, `uaccess`; on linux-omarchy the `vd55g0` sensor's `power/autosuspend_delay_ms` = 5000 (see "Quick restarts on vd55g0") |
 | `/etc/sl7-ir-bridge.conf` | `IR_EMITTER=on` (default; `off` keeps the emitter dark), optional gains and timing settings |
 
 The `v4l2loopback` module (0.15.4, GPL-2.0-or-later) comes from `linux-sl7`
@@ -101,7 +101,12 @@ links around the IR path, and which processes hold its nodes; at INFO for the
 first 5 per run) and retries the same route 0.5 s later. Only after 3 such
 sessions in a row is the route set aside, for 5 minutes, and the next session
 uses the next candidate; a frame clears the count. If every candidate is set
-aside, the configured route is used again. Sessions that deliver frames are not
+aside, the configured route is used again. A no-frame session in which the CSID
+raised at most 4 interrupts (nothing came from the sensor) on a route that has
+delivered frames earlier in this daemon run is not counted (since 0.1.0-15): the
+sensor is at fault, not the route, and another route would not help. The
+journal says `the sensor sent nothing (N CSID interrupts) on a route that
+delivered frames earlier; not counted against the route`. Sessions that deliver frames are not
 affected. After an update and a reboot, `media-ctl -p` shows the IR sensor on
 `msm_csid1` / `msm_vfe1_rdi0` and the RGB camera on `msm_csid0` /
 `msm_vfe0_rdi0`; the journal has no EBUSY.
@@ -119,9 +124,51 @@ arrive and the consumer times out (no fake frames are sent). Enabling a media li
 with `EBUSY` while a stream still runs through the IR path (a test tool, or a consumer that was
 killed and whose pipeline the kernel is still stopping): the bridge waits up to 2 s for it,
 then releases the links it enabled and retries later instead of looping. When the daemon
-starts it releases IR path links that a killed predecessor left enabled (links in use stay). If no frame arrives for 2 s (first) or 1.5 s
-(later) the session is stopped. If the loopback disappears the daemon exits and
+starts it releases IR path links that a killed predecessor left enabled (links in use stay). If no frame arrives for 2 s (first; 0.3 s
+for the quick attempts on `vd55g0`, below) or 1.5 s (later) the session is stopped. If the loopback disappears the daemon exits and
 systemd restarts it.
+
+## Quick restarts on vd55g0
+
+On linux-omarchy (Omarchy's own `vd55g0` driver) an IR start intermittently delivers nothing:
+the strobe lights, but the CSID raises about 0 interrupts, and the same route streams fine on
+the next start. The driver's runtime PM (1 s autosuspend, the sensor not held in reset when
+powered off) makes most starts cold, and a cold start often fails; the fix belongs in the
+kernel driver. A good start has its first frame 3 to 5 ms after STREAMON. With the 2 s
+first-frame timeout a failed start used half of howdy-next's 4 s before the retry, and face
+unlock timed out.
+
+From 0.1.0-15, when the sensor node is bound to the i2c driver `vd55g0` (`ir_sensor_is_vd55g0()`,
+a name check only; the trust decision is still the gate's), the first 4 sessions of a
+consumer start wait 300 ms for the first frame (60 times the 5 ms of a good start, 10 frame
+periods at Windows' 36 fps). A session that gets nothing in that time is stopped through the
+normal path (emitter dark first, STREAMOFF, links released, black frame) and started again
+150 ms after STREAMOFF, within the same consumer session, through the full start path again
+(gate, emitter settings, STREAMON). The journal shows `no first frame within 300 ms
+(msm_csid1: N interrupts, nothing from the sensor), quick attempt K of 4; restarting the
+sensor in 150 ms`. Quick attempts are made only while the attempt ends within 2.5 s of the
+consumer start; after that, or after 4 of them, the next session waits the full 2 s and is
+counted against the route as before. Quick attempts are never counted against the route.
+The emitter is lit only while a quick attempt streams, at most 300 ms each (at most 1.2 s per
+consumer start, less than the single 2 s no-frame session of before); the 10 s session cap
+and the `led_mode` handling are unchanged. linux-sl7's `vd55g` and the DKMS `vd55g` keep the
+2 s timeout: their first-frame latency has not been measured for this, and linux-sl7 must
+behave as before.
+
+The package's udev rule also sets the `vd55g0` i2c device's `power/autosuspend_delay_ms` to
+5000 (the driver's default is 1000; linux-sl7's `vd55g` uses 4000). It matches `DRIVER=="vd55g0"`
+only, so it never applies on linux-sl7 or with the DKMS driver, and it writes only that
+runtime PM attribute: no device node, owner, group, mode or tag changes (a permission rule
+on the IR subdev once hid every camera from libcamera, see "Known limits"). Trade-off: the
+sensor stays powered, not streaming and with the emitter off, for 5 s instead of 1 s after
+each session, so quick restarts and back-to-back scans (howdy retries, the lock screen) find
+it warm; it costs the sensor's standby power for those extra seconds, and a system sleep
+that starts within 5 s of a scan finds the sensor still runtime-active, as it would within
+4 s on linux-sl7 (the bridge stops the stream on `PrepareForSleep` either way). It does not
+help the first scan after a longer idle, which is still a cold start; the quick restarts
+cover that. To go back to 1 s until the next boot: `echo 1000 | sudo tee
+/sys/bus/i2c/drivers/vd55g0/*-*/power/autosuspend_delay_ms` (masking the rule file would
+also drop the loopback's symlink and access).
 
 ## Foreign writer on the loopback
 
@@ -387,7 +434,8 @@ It restarts on failure with no start limit.
   PipeWire camera flag) can still list the loopback.
 - Lit frames at Windows' 100 line exposure are dim (stage C: mean 20 of 255, p99 38 at
   default gain). The face detector thresholds in omarchy-sl7-faceunlock are set for that.
-- Unit tested (`make check`): the repacking logic, the bound-driver gate, the system sleep
+- Unit tested (`make check`): the repacking logic, the bound-driver gate, the `vd55g0`
+  check and the quick-restart timeouts and budget, the silent-sensor exemption, the system sleep
   state machine (fake bus), and the unit's sandbox against the paths and the system bus the
   bridge needs (`test_unit.sh`). The sd-bus layer itself is exercised only on the laptop.
 

@@ -43,6 +43,7 @@
 #include "ir_selftest.h"
 #include "ir_sleep.h"
 #include "ir_logind.h"
+#include "ir_trust.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -65,8 +66,9 @@
 #define V4L2LOOPBACK_EVENT_CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08E00000 + 1)
 
 #define LOOPBACK_WAIT_MS 60000
-/* A route that set up but delivers nothing in this long counts a no-frame try. */
-#define FIRST_FRAME_TIMEOUT_MS 2000
+/* A route that set up but delivers nothing in IR_FIRST_FRAME_MS counts a
+ * no-frame try; on vd55g0 the first attempts of a consumer start wait
+ * IR_FIRST_FRAME_QUICK_MS and restart quickly (ir_camss.h). */
 #define FRAME_GAP_TIMEOUT_MS 1500
 #define RETRY_MS 5000
 #define NO_FRAME_BAD_MS 1500
@@ -102,6 +104,10 @@ struct bridge {
 	bool capped;	/* session cap hit: wait for a fresh consumer start */
 	bool seen_frame;
 	bool route_retry;	/* the last no-frame route gets another try soon */
+	bool quick_sensor;	/* the sensor is bound to vd55g0: quick restarts */
+	unsigned quick_done;	/* quick attempts without a frame, this consumer start */
+	int64_t want_since;	/* when the consumer started streaming */
+	int64_t first_frame_ms;	/* this session's first-frame timeout */
 	unsigned no_frame_diags;	/* diagnoses logged at INFO so far */
 	int64_t t_start, t_last_frame, t_first_frame, stop_at, retry_at, resync_at;
 	unsigned start_failures;	/* consecutive failed session starts */
@@ -264,6 +270,8 @@ static int drain_events(struct bridge *b)
 				/* a fresh consumer start: no waiting for an old failure */
 				b->retry_at = 0;
 				b->start_failures = 0;
+				b->quick_done = 0;
+				b->want_since = ir_now_ms();
 			}
 			b->want = count != 0;
 			if (!b->want)
@@ -303,13 +311,28 @@ static void session_stop(struct bridge *b, const char *reason)
 	/* No frame in the whole session, and long enough that the route (not a
 	 * quick consumer exit) is at fault: log what tells the causes apart,
 	 * then retry the route, or after IR_ROUTE_BAD_AFTER such sessions in a
-	 * row set it aside and use the next candidate. */
+	 * row set it aside and use the next candidate. A sensor that sent
+	 * nothing on a route that delivered frames earlier in this run is not
+	 * the route's fault and is not counted. Quick sessions (vd55g0, see
+	 * quick_restart()) never count. */
 	b->route_retry = false;
-	if (b->frames == 0 && !b->seen_frame && now - b->t_start >= NO_FRAME_BAD_MS) {
+	if (b->frames == 0 && !b->seen_frame && b->first_frame_ms >= IR_FIRST_FRAME_MS &&
+	    now - b->t_start >= NO_FRAME_BAD_MS) {
+		long long csid_irqs = ir_camss_csid_irqs(&b->cam);
+
 		ir_camss_diagnose(&b->cam, b->no_frame_diags < NO_FRAME_DIAG_MAX ? IR_LOG_INFO :
 						  IR_LOG_DEBUG);
 		b->no_frame_diags++;
-		b->route_retry = !ir_camss_route_failed(b->cam.csid_name, b->cam.rdi_name, now);
+		if (ir_camss_sensor_silent(b->cam.csid_name, b->cam.rdi_name, csid_irqs)) {
+			ir_log(IR_LOG_WARN, "IR route %s / %s: the sensor sent nothing (%lld CSID "
+			       "interrupts) on a route that delivered frames earlier; not counted "
+			       "against the route, retrying it", b->cam.csid_name, b->cam.rdi_name,
+			       csid_irqs);
+			b->route_retry = true;
+		} else {
+			b->route_retry = !ir_camss_route_failed(b->cam.csid_name, b->cam.rdi_name,
+								 now);
+		}
 	}
 	ir_camss_close(&b->cam);
 	b->running = false;
@@ -335,6 +358,17 @@ static void untrusted_note(const char *why)
 	fclose(f);
 }
 
+/* The sensor node is bound to linux-omarchy's vd55g0: quick first-frame
+ * restarts apply (ir_camss.h). */
+static bool sensor_is_vd55g0(const struct ir_camss *c)
+{
+	struct stat st;
+
+	if (c->sensor_node[0] == '\0' || stat(c->sensor_node, &st) < 0 || !S_ISCHR(st.st_mode))
+		return false;
+	return ir_sensor_is_vd55g0("/sys", st.st_rdev) == 1;
+}
+
 static int session_start(struct bridge *b)
 {
 	char why[200];
@@ -358,6 +392,7 @@ static int session_start(struct bridge *b)
 		return rc;
 	}
 	unlink(UNTRUSTED_STATE_FILE);
+	b->quick_sensor = sensor_is_vd55g0(&b->cam);
 	/* Emitter: Windows' sensor settings and led_mode=flash after the links and
 	 * formats, before STREAMON (it latches when the stream starts). Success
 	 * means lit within Windows' timing or led_mode confirmed none; a failure
@@ -379,10 +414,38 @@ static int session_start(struct bridge *b)
 	b->frames = b->dropped = 0;
 	b->t_start = b->t_last_frame = ir_now_ms();
 	b->stop_at = -1;
-	ir_log(IR_LOG_INFO, "session start: consumer on %s, CAMSS %s %s/%s -> %s GREY %ux%u stride %u",
+	b->first_frame_ms = ir_first_frame_timeout(b->quick_sensor, b->quick_done,
+						   b->t_start - b->want_since);
+	ir_log(IR_LOG_INFO, "session start: consumer on %s, CAMSS %s %s/%s -> %s GREY %ux%u stride %u, "
+	       "first frame within %lld ms",
 	       b->lb_path, b->cam.media_path, b->cam.csid_name, b->cam.rdi_name, b->cam.video_path, b->cam.width, b->cam.height,
-	       b->cam.stride);
+	       b->cam.stride, (long long)b->first_frame_ms);
 	return 0;
+}
+
+/* A quick session (vd55g0) had no first frame in IR_FIRST_FRAME_QUICK_MS: stop
+ * it through the normal path (emitter dark first, STREAMOFF, links released,
+ * black frame), not counted against the route, and start again after
+ * IR_QUICK_SETTLE_MS, in the same consumer session. When the quick attempts
+ * or their budget run out, the next session waits IR_FIRST_FRAME_MS and is
+ * counted as before. */
+static void quick_restart(struct bridge *b)
+{
+	long long csid_irqs = ir_camss_csid_irqs(&b->cam);
+	bool more;
+
+	b->quick_done++;
+	more = ir_first_frame_timeout(b->quick_sensor, b->quick_done,
+				      ir_now_ms() + IR_QUICK_SETTLE_MS - b->want_since) ==
+	       IR_FIRST_FRAME_QUICK_MS;
+	ir_log(IR_LOG_WARN, "no first frame within %lld ms (%s: %lld interrupts%s), quick attempt "
+	       "%u of %u; restarting the sensor in %d ms%s", (long long)b->first_frame_ms,
+	       b->cam.csid_name, csid_irqs,
+	       csid_irqs >= 0 && csid_irqs <= IR_CSID_SILENT_MAX ? ", nothing from the sensor" : "",
+	       b->quick_done, IR_QUICK_ATTEMPTS, IR_QUICK_SETTLE_MS,
+	       more ? "" : ", then waiting the full first-frame timeout");
+	session_stop(b, "no first frame, quick restart");
+	b->retry_at = ir_now_ms() + IR_QUICK_SETTLE_MS;
 }
 
 static void busy_clear(struct bridge *b)
@@ -481,7 +544,7 @@ static void tick(struct bridge *b, int64_t now)
 			session_stop(b, "consumer stopped");
 	}
 	if (b->running) {
-		int64_t limit = b->seen_frame ? FRAME_GAP_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
+		int64_t limit = b->seen_frame ? FRAME_GAP_TIMEOUT_MS : b->first_frame_ms;
 
 		if (b->sleep.sleeping) {
 			/* not expected: PrepareForSleep(true) stops the session */
@@ -491,8 +554,12 @@ static void tick(struct bridge *b, int64_t now)
 			b->capped = b->want;
 			b->resync_at = now + CAPPED_RESYNC_MS;
 		} else if (now - b->t_last_frame > limit) {
-			session_stop(b, "no frames from CAMSS");
-			b->retry_at = now + (b->route_retry ? NO_FRAME_RETRY_MS : RETRY_MS);
+			if (!b->seen_frame && b->first_frame_ms < IR_FIRST_FRAME_MS && b->want) {
+				quick_restart(b);
+			} else {
+				session_stop(b, "no frames from CAMSS");
+				b->retry_at = now + (b->route_retry ? NO_FRAME_RETRY_MS : RETRY_MS);
+			}
 		}
 	}
 }
@@ -504,7 +571,7 @@ static int next_timeout(const struct bridge *b, int64_t now)
 	#define MIN_AT(x) do { int64_t d = (x) - now; if (d < 0) d = 0; if (t < 0 || d < t) t = d; } while (0)
 	if (b->running) {
 		MIN_AT(b->t_start + b->session_max_ms);
-		MIN_AT(b->t_last_frame + (b->seen_frame ? FRAME_GAP_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS) + 1);
+		MIN_AT(b->t_last_frame + (b->seen_frame ? FRAME_GAP_TIMEOUT_MS : b->first_frame_ms) + 1);
 		if (b->stop_at >= 0)
 			MIN_AT(b->stop_at);
 	} else if (b->want && !b->capped && !b->sleep.sleeping) {
@@ -592,6 +659,8 @@ static void sleep_resumed(void *ctx)
 	 * event may have been coalesced while asleep. */
 	b->retry_at = 0;
 	b->start_failures = 0;
+	b->quick_done = 0;
+	b->want_since = ir_now_ms();
 	if (resync_usage(b) < 0)
 		ir_log(IR_LOG_WARN, "resume: cannot re-read the loopback client count");
 }

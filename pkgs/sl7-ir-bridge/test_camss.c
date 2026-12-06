@@ -130,11 +130,95 @@ static void test_retry_policy(void)
 	ir_camss_route_ok(NULL, NULL);
 }
 
+/* A silent sensor on a route that delivered frames before is not the route's
+ * fault: it is not counted. On a route never seen working it still is. */
+static void test_sensor_silent(void)
+{
+	const char *cs = "msm_csid7", *rd = "msm_vfe7_rdi0";
+
+	/* never delivered: counted, whatever the interrupts */
+	CHECK(!ir_camss_route_proven(cs, rd));
+	CHECK(!ir_camss_sensor_silent(cs, rd, 0));
+	CHECK(!ir_camss_sensor_silent(cs, rd, -1));
+	/* a no-frame count alone does not prove it */
+	CHECK(ir_camss_route_failed(cs, rd, 0) == 0);
+	CHECK(!ir_camss_route_proven(cs, rd));
+	CHECK(!ir_camss_sensor_silent(cs, rd, 0));
+
+	ir_camss_route_ok(cs, rd);
+	CHECK(ir_camss_route_proven(cs, rd));
+	CHECK(IR_CSID_SILENT_MAX == 4);
+	CHECK(ir_camss_sensor_silent(cs, rd, 0));
+	CHECK(ir_camss_sensor_silent(cs, rd, IR_CSID_SILENT_MAX));
+	/* the CSID counting means data arrived: the CSID/VFE side, counted */
+	CHECK(!ir_camss_sensor_silent(cs, rd, IR_CSID_SILENT_MAX + 1));
+	CHECK(!ir_camss_sensor_silent(cs, rd, 70));
+	/* unknown interrupts: counted, as before */
+	CHECK(!ir_camss_sensor_silent(cs, rd, -1));
+	/* proven survives a later failure and a set-aside: it is per run */
+	CHECK(ir_camss_route_failed(cs, rd, 0) == 0);
+	CHECK(ir_camss_route_proven(cs, rd));
+	/* another route is not proven by this one */
+	CHECK(!ir_camss_route_proven("msm_csid8", "msm_vfe8_rdi0"));
+	CHECK(!ir_camss_sensor_silent("msm_csid8", "msm_vfe8_rdi0", 0));
+	CHECK(!ir_camss_route_proven(NULL, NULL));
+	CHECK(!ir_camss_sensor_silent(NULL, rd, 0));
+}
+
+/* Quick first-frame restarts: vd55g0 only, at most IR_QUICK_ATTEMPTS per
+ * consumer start, all ending within IR_QUICK_BUDGET_MS, well under
+ * howdy-next's 4 s. */
+static void test_first_frame_timeout(void)
+{
+	unsigned i, quick = 0;
+	long long t = 0, lit = 0, end = 0;
+
+	/* other drivers (linux-sl7's and the DKMS vd55g): the 2 s as before */
+	CHECK(ir_first_frame_timeout(0, 0, 0) == IR_FIRST_FRAME_MS);
+	CHECK(IR_FIRST_FRAME_MS == 2000);
+	/* vd55g0: quick, with a wide margin over the 3-5 ms good first frame */
+	CHECK(ir_first_frame_timeout(1, 0, 0) == IR_FIRST_FRAME_QUICK_MS);
+	CHECK(IR_FIRST_FRAME_QUICK_MS >= 50 * 5);
+	CHECK(ir_first_frame_timeout(1, IR_QUICK_ATTEMPTS - 1, 0) == IR_FIRST_FRAME_QUICK_MS);
+	CHECK(ir_first_frame_timeout(1, IR_QUICK_ATTEMPTS, 0) == IR_FIRST_FRAME_MS);
+	CHECK(ir_first_frame_timeout(1, 100, 0) == IR_FIRST_FRAME_MS);
+	/* past the budget: the slow path */
+	CHECK(ir_first_frame_timeout(1, 0, IR_QUICK_BUDGET_MS - IR_FIRST_FRAME_QUICK_MS) ==
+	      IR_FIRST_FRAME_QUICK_MS);
+	CHECK(ir_first_frame_timeout(1, 0, IR_QUICK_BUDGET_MS - IR_FIRST_FRAME_QUICK_MS + 1) ==
+	      IR_FIRST_FRAME_MS);
+	CHECK(ir_first_frame_timeout(1, 0, -5) == IR_FIRST_FRAME_QUICK_MS);
+
+	/* a consumer start where every quick attempt fails, with a 200 ms
+	 * session setup: the quick attempts end within the budget, and their
+	 * total lit time stays below the one 2 s no-frame session of before */
+	for (i = 0; i < 10; i++) {
+		int ms;
+
+		t += 200; /* setup to STREAMON, where the timeout is chosen */
+		ms = ir_first_frame_timeout(1, quick, t);
+		if (ms != IR_FIRST_FRAME_QUICK_MS)
+			break;
+		t += ms;
+		end = t;
+		lit += ms;
+		quick++;
+		t += IR_QUICK_SETTLE_MS;
+	}
+	CHECK(quick == IR_QUICK_ATTEMPTS);
+	CHECK(end <= IR_QUICK_BUDGET_MS);
+	CHECK(IR_QUICK_BUDGET_MS < 4000 - 1000);
+	CHECK(lit < IR_FIRST_FRAME_MS);
+	CHECK(IR_QUICK_SETTLE_MS >= 100 && IR_QUICK_SETTLE_MS < IR_FIRST_FRAME_QUICK_MS);
+}
+
 int main(void)
 {
 	test_irq_parsing();
 	test_candidates();
 	test_retry_policy();
+	test_sensor_silent();
+	test_first_frame_timeout();
 	if (fails) {
 		fprintf(stderr, "test_camss: %d check(s) failed\n", fails);
 		return 1;
