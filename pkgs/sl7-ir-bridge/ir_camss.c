@@ -28,7 +28,7 @@
  * /etc/sl7-ir-bridge.conf override the default. */
 #define DEFAULT_IR_CSID "msm_csid1"
 #define DEFAULT_IR_RDI "msm_vfe1_rdi0"
-#define NAME_LEN 32
+#define NAME_LEN IR_ROUTE_NAME
 #define MAX_ROUTES 32
 /* Enabling a link fails with EBUSY while a stream still runs through one of its
  * entities: the pipeline of a consumer that was just killed is torn down by the
@@ -129,13 +129,7 @@ static int is_video_entity(const struct media_v2_entity *e)
 	return e->function == MEDIA_ENT_F_IO_V4L;
 }
 
-/* One candidate IR route: the CSID and the VFE RDI entity the path may use. */
-struct route {
-	char csid[NAME_LEN];
-	char rdi[NAME_LEN];
-};
-
-static struct route pref = { DEFAULT_IR_CSID, DEFAULT_IR_RDI };
+static struct ir_route pref = { DEFAULT_IR_CSID, DEFAULT_IR_RDI };
 
 /* Accepts "msm_csid2", "csid2" or "2" (the bare number) for the CSID, and
  * "msm_vfe2_rdi0", "vfe2_rdi0" or "2" (rdi0 of that VFE) for the RDI. */
@@ -188,7 +182,7 @@ void ir_camss_configure(const char *csid, const char *rdi)
 }
 
 /* The CSID and VFE entities other than the route's are off limits. */
-static int entity_usable(const struct media_v2_entity *e, const struct route *r)
+static int entity_usable(const struct media_v2_entity *e, const struct ir_route *r)
 {
 	if (is_video_entity(e))
 		return 1;
@@ -235,18 +229,30 @@ static int find_sensor(const struct topo *t, uint32_t *sensor_id, uint32_t *phy_
 	return -ENOENT;
 }
 
+static const char *ent_name(const struct topo *t, uint32_t id)
+{
+	const struct media_v2_entity *e = ent_by_id(t, id);
+
+	return e ? e->name : "?";
+}
+
 /* Is the route free of anybody else's enabled links? Looks at the CSID's sink
  * and source links and at the RDI's sink. Links from the sensor's own CSIPHY
- * are ours. Never true for a CSID libcamera has wired to the RGB camera. */
-static int route_free(const struct topo *t, uint32_t phy_id, const struct route *r)
+ * are ours. Never true for a CSID libcamera has wired to the RGB camera. When
+ * it is not free, why says which link is in the way. */
+static int route_free(const struct topo *t, uint32_t phy_id, const struct ir_route *r,
+		      char *why, size_t why_len)
 {
 	const struct media_v2_entity *csid = ent_by_name(t, r->csid);
 	const struct media_v2_entity *rdi = ent_by_name(t, r->rdi);
 	uint32_t sink_src = 0;
 	unsigned k;
 
-	if (!csid || !rdi)
+	snprintf(why, why_len, "free");
+	if (!csid || !rdi) {
+		snprintf(why, why_len, "%s not in the CAMSS graph", csid ? r->rdi : r->csid);
 		return 0;
+	}
 	for (k = 0; k < t->nlinks; k++) {
 		const struct media_v2_link *l = &t->links[k];
 		const struct media_v2_pad *sp, *dp;
@@ -258,8 +264,10 @@ static int route_free(const struct topo *t, uint32_t phy_id, const struct route 
 		if (sp && dp && dp->entity_id == csid->id)
 			sink_src = sp->entity_id;
 	}
-	if (sink_src && sink_src != phy_id)
+	if (sink_src && sink_src != phy_id) {
+		snprintf(why, why_len, "%s is fed by %s", r->csid, ent_name(t, sink_src));
 		return 0;
+	}
 	for (k = 0; k < t->nlinks; k++) {
 		const struct media_v2_link *l = &t->links[k];
 		const struct media_v2_pad *sp, *dp;
@@ -271,11 +279,16 @@ static int route_free(const struct topo *t, uint32_t phy_id, const struct route 
 		if (!sp || !dp)
 			continue;
 		/* the CSID feeding some other VFE, with a source we do not own */
-		if (sp->entity_id == csid->id && dp->entity_id != rdi->id && !sink_src)
+		if (sp->entity_id == csid->id && dp->entity_id != rdi->id && !sink_src) {
+			snprintf(why, why_len, "%s feeds %s with nothing on its sink",
+				 r->csid, ent_name(t, dp->entity_id));
 			return 0;
+		}
 		/* another CSID already feeding this RDI */
-		if (dp->entity_id == rdi->id && sp->entity_id != csid->id)
+		if (dp->entity_id == rdi->id && sp->entity_id != csid->id) {
+			snprintf(why, why_len, "%s is fed by %s", r->rdi, ent_name(t, sp->entity_id));
 			return 0;
+		}
 	}
 	return 1;
 }
@@ -287,33 +300,84 @@ static unsigned name_index(const char *name, const char *fmt)
 	return sscanf(name, fmt, &n) == 1 ? n : 0;
 }
 
-/* Routes that set up but delivered no frames, bad for the life of the daemon. */
-static struct route bad_routes[MAX_ROUTES];
-static unsigned n_bad;
+/* Per-route no-frame bookkeeping. A route that set up but delivered no
+ * frames gets IR_ROUTE_BAD_AFTER sessions in a row before it is set aside: one
+ * empty session is not enough (the first stream after boot on linux-omarchy
+ * has delivered nothing on the configured route that then streams fine). A
+ * route set aside is tried again after IR_ROUTE_BAD_HOLD_MS, so a transient
+ * fault never retires the only working route for the life of the daemon. */
+struct route_state {
+	struct ir_route r;
+	unsigned fails;	/* no-frame sessions in a row */
+	int bad;
+	int64_t bad_since;
+};
+static struct route_state rstate[MAX_ROUTES];
+static unsigned n_rstate;
 
-static int route_is_bad(const struct route *r)
+static struct route_state *rstate_get(const char *csid, const char *rdi, int create)
 {
 	unsigned i;
 
-	for (i = 0; i < n_bad; i++)
-		if (!strcmp(bad_routes[i].csid, r->csid) && !strcmp(bad_routes[i].rdi, r->rdi))
-			return 1;
-	return 0;
+	if (!csid || !rdi || !csid[0] || !rdi[0])
+		return NULL;
+	for (i = 0; i < n_rstate; i++)
+		if (!strcmp(rstate[i].r.csid, csid) && !strcmp(rstate[i].r.rdi, rdi))
+			return &rstate[i];
+	if (!create || n_rstate >= MAX_ROUTES)
+		return NULL;
+	memset(&rstate[n_rstate], 0, sizeof(rstate[n_rstate]));
+	snprintf(rstate[n_rstate].r.csid, NAME_LEN, "%s", csid);
+	snprintf(rstate[n_rstate].r.rdi, NAME_LEN, "%s", rdi);
+	return &rstate[n_rstate++];
 }
 
-void ir_camss_mark_bad(const struct ir_camss *c)
+int ir_camss_route_bad(const char *csid, const char *rdi, int64_t now)
 {
-	struct route r;
+	const struct route_state *st = rstate_get(csid, rdi, 0);
 
-	if (!c->csid_name[0] || !c->rdi_name[0])
+	return st && st->bad && now - st->bad_since < IR_ROUTE_BAD_HOLD_MS;
+}
+
+static int route_is_bad(const struct ir_route *r, int64_t now)
+{
+	return ir_camss_route_bad(r->csid, r->rdi, now);
+}
+
+int ir_camss_route_failed(const char *csid, const char *rdi, int64_t now)
+{
+	struct route_state *st = rstate_get(csid, rdi, 1);
+
+	if (!st)
+		return 0;
+	if (st->bad) { /* the hold ran out and it was tried again: a fresh count */
+		st->bad = 0;
+		st->fails = 0;
+	}
+	st->fails++;
+	if (st->fails < IR_ROUTE_BAD_AFTER) {
+		ir_log(IR_LOG_WARN, "IR route %s / %s delivered no frames (%u of %u in a row), "
+		       "retrying it", csid, rdi, st->fails, IR_ROUTE_BAD_AFTER);
+		return 0;
+	}
+	st->bad = 1;
+	st->bad_since = now;
+	ir_log(IR_LOG_WARN, "IR route %s / %s delivered no frames %u times in a row, set aside "
+	       "for %d s; the next session uses the next candidate", csid, rdi, st->fails,
+	       IR_ROUTE_BAD_HOLD_MS / 1000);
+	return 1;
+}
+
+void ir_camss_route_ok(const char *csid, const char *rdi)
+{
+	struct route_state *st = rstate_get(csid, rdi, 0);
+
+	if (!st)
 		return;
-	snprintf(r.csid, NAME_LEN, "%s", c->csid_name);
-	snprintf(r.rdi, NAME_LEN, "%s", c->rdi_name);
-	if (route_is_bad(&r) || n_bad >= MAX_ROUTES)
-		return;
-	bad_routes[n_bad++] = r;
-	ir_log(IR_LOG_WARN, "IR route %s / %s delivered no frames, marked bad until the daemon "
-	       "restarts; the next session uses the next candidate", r.csid, r.rdi);
+	if (st->bad || st->fails)
+		ir_log(IR_LOG_INFO, "IR route %s / %s delivers frames again", csid, rdi);
+	st->fails = 0;
+	st->bad = 0;
 }
 
 /* Preference of a CSID or VFE index: 1 is the IR camera's FULL block, 0 the
@@ -324,22 +388,28 @@ static unsigned block_rank(unsigned idx)
 	return idx == 1 ? 0 : idx == 0 ? 1 : 2;
 }
 
-static unsigned route_rank(const struct route *r)
+static unsigned route_rank(const struct ir_route *r)
 {
 	return block_rank(name_index(r->csid, "msm_csid%u")) +
 	       block_rank(name_index(r->rdi, "msm_vfe%u"));
 }
 
-/* Candidate routes: the configured one first, then every other CSID x VFE
- * combination, best rank first (csid1/vfe1, then the full csid0/vfe0, then the
- * lite blocks last), higher numbers first within a rank. Routes marked bad are
- * left out, unless that would leave none: then the configured route and the
- * rest are tried again. The RDI suffix of the configured name (e.g. "_rdi0")
- * is kept. */
-static unsigned build_routes(const struct topo *t, struct route *out, unsigned max)
+/* Candidate routes: the configured one first, then every CSID N -> VFE N
+ * pair, best rank first (csid1/vfe1, then the full csid0/vfe0, then the lite
+ * blocks last), higher numbers first within a rank. Only pairs with the same
+ * index: on this CAMSS (x1e80100, csid_ops_680 / vfe_ops_680) the CSID passes
+ * buf-done to the VFE with its own index (camss_buf_done(camss, csid->id, ..))
+ * and the VFE asks the CSID with its own index for reg-update, so a crossed
+ * pair such as csid1 -> vfe3 or csid2 -> vfe1 sets up fine and never delivers
+ * a frame. The configured route is kept as it is (an explicit setting). Routes
+ * set aside are left out, unless that would leave none: then the configured
+ * route and the rest are tried again. The RDI suffix of the configured name
+ * (e.g. "_rdi0") is kept. */
+unsigned ir_camss_route_candidates(const char *const *names, unsigned nnames, int64_t now,
+				   struct ir_route *out, unsigned max)
 {
 	unsigned csids[16], vfes[16], nc = 0, nv = 0, i, j, n = 0, k;
-	struct route all[MAX_ROUTES];
+	struct ir_route all[MAX_ROUTES];
 	unsigned na = 0, nonbad = 0;
 	char suffix[NAME_LEN] = "";
 	unsigned pv = 0;
@@ -349,8 +419,8 @@ static unsigned build_routes(const struct topo *t, struct route *out, unsigned m
 	snprintf(all[na].rdi, NAME_LEN, "%s", pref.rdi);
 	na++;
 	if (have_suffix) {
-		for (i = 0; i < t->nents && (nc < 16 || nv < 16); i++) {
-			const char *nm = t->ents[i].name;
+		for (i = 0; i < nnames && (nc < 16 || nv < 16); i++) {
+			const char *nm = names[i];
 			char suf[NAME_LEN];
 			unsigned v;
 
@@ -363,8 +433,10 @@ static unsigned build_routes(const struct topo *t, struct route *out, unsigned m
 		}
 		for (i = 0; i < nv; i++) {
 			for (j = 0; j < nc && na < MAX_ROUTES; j++) {
-				struct route r;
+				struct ir_route r;
 
+				if (csids[j] != vfes[i])
+					continue;
 				snprintf(r.csid, NAME_LEN, "msm_csid%u", csids[j]);
 				snprintf(r.rdi, NAME_LEN, "msm_vfe%u_%s", vfes[i], suffix);
 				if (!strcmp(r.csid, pref.csid) && !strcmp(r.rdi, pref.rdi))
@@ -376,7 +448,7 @@ static unsigned build_routes(const struct topo *t, struct route *out, unsigned m
 	/* stable insertion sort of everything after the configured route: rank
 	 * ascending, then higher VFE, then higher CSID */
 	for (i = 2; i < na; i++) {
-		struct route x = all[i];
+		struct ir_route x = all[i];
 		unsigned rx = route_rank(&x);
 
 		for (j = i; j > 1; j--) {
@@ -397,12 +469,22 @@ static unsigned build_routes(const struct topo *t, struct route *out, unsigned m
 		all[j] = x;
 	}
 	for (k = 0; k < na; k++)
-		if (!route_is_bad(&all[k]))
+		if (!route_is_bad(&all[k], now))
 			nonbad++;
 	for (k = 0; k < na && n < max; k++)
-		if (!nonbad || !route_is_bad(&all[k]))
+		if (!nonbad || !route_is_bad(&all[k], now))
 			out[n++] = all[k];
 	return n;
+}
+
+static unsigned build_routes(const struct topo *t, struct ir_route *out, unsigned max)
+{
+	const char *names[256];
+	unsigned i, n = 0;
+
+	for (i = 0; i < t->nents && n < 256; i++)
+		names[n++] = t->ents[i].name;
+	return ir_camss_route_candidates(names, n, ir_now_ms(), out, max);
 }
 
 /* /dev node of an entity, through its interface link and sysfs. */
@@ -477,7 +559,7 @@ static int find_camss_media(char *path, size_t len)
 }
 
 /* Breadth-first walk from the sensor over data links to a video node. */
-static int plan_path(const struct topo *t, struct ir_camss *c, const struct route *rt,
+static int plan_path(const struct topo *t, struct ir_camss *c, const struct ir_route *rt,
 		     uint32_t *video_ent, uint32_t *sensor_ent)
 {
 	int *parent_link = malloc(sizeof(int) * (t->nents + 1));
@@ -761,7 +843,7 @@ static void route_reset(struct ir_camss *c)
 }
 
 /* Plan, enable and configure one route. On failure the route is undone. */
-static int route_open(struct ir_camss *c, const struct topo *t, const struct route *rt,
+static int route_open(struct ir_camss *c, const struct topo *t, const struct ir_route *rt,
 		      unsigned w, unsigned h)
 {
 	uint32_t video_ent = 0, sensor_ent = 0;
@@ -834,9 +916,10 @@ fail:
 int ir_camss_open(struct ir_camss *c, unsigned w, unsigned h)
 {
 	struct topo t;
-	struct route routes[MAX_ROUTES];
+	struct ir_route routes[MAX_ROUTES];
 	uint32_t sensor_id = 0, phy_id = 0;
 	unsigned nr, i, skipped = 0;
+	char why[160], pref_why[200];
 	int rc = -EBUSY;
 
 	rc = find_camss_media(c->media_path, sizeof(c->media_path));
@@ -855,18 +938,29 @@ int ir_camss_open(struct ir_camss *c, unsigned w, unsigned h)
 		rc = -ENOENT;
 		goto fail_topo;
 	}
+	snprintf(c->phy_name, sizeof(c->phy_name), "%.31s", ent_name(&t, phy_id));
 	nr = build_routes(&t, routes, MAX_ROUTES);
+	/* why the configured route is not the one used, for the log */
+	if (nr && (strcmp(routes[0].csid, pref.csid) || strcmp(routes[0].rdi, pref.rdi)))
+		snprintf(pref_why, sizeof(pref_why), "is set aside after %u no-frame sessions",
+			 IR_ROUTE_BAD_AFTER);
+	else
+		snprintf(pref_why, sizeof(pref_why), "failed to set up");
 	rc = -EBUSY;
 	for (i = 0; i < nr; i++) {
-		if (!route_free(&t, phy_id, &routes[i])) {
-			ir_log(IR_LOG_DEBUG, "route %s / %s is not free or not present, skipping",
-			       routes[i].csid, routes[i].rdi);
+		if (!route_free(&t, phy_id, &routes[i], why, sizeof(why))) {
+			ir_log(i == 0 ? IR_LOG_INFO : IR_LOG_DEBUG, "route %s / %s is not usable: %s",
+			       routes[i].csid, routes[i].rdi, why);
+			if (i == 0 && !strcmp(routes[i].csid, pref.csid) &&
+			    !strcmp(routes[i].rdi, pref.rdi))
+				snprintf(pref_why, sizeof(pref_why), "is taken: %s", why);
 			skipped++;
 			continue;
 		}
-		if (i > 0 || skipped)
-			ir_log(IR_LOG_INFO, "IR route: %s via %s (the configured %s / %s is taken)",
-			       routes[i].csid, routes[i].rdi, pref.csid, pref.rdi);
+		if (i > 0 || skipped || strcmp(routes[i].csid, pref.csid) ||
+		    strcmp(routes[i].rdi, pref.rdi))
+			ir_log(IR_LOG_INFO, "IR route: %s via %s (the configured %s / %s %s)",
+			       routes[i].csid, routes[i].rdi, pref.csid, pref.rdi, pref_why);
 		rc = route_open(c, &t, &routes[i], w, h);
 		if (rc == 0 || rc == -EBUSY || rc == -ENOMEM)
 			break;
@@ -876,6 +970,16 @@ int ir_camss_open(struct ir_camss *c, unsigned w, unsigned h)
 	if (rc == -EBUSY && skipped == nr)
 		ir_log(IR_LOG_ERR, "no free CSID/VFE route for the IR camera: every candidate is "
 		       "already wired to another camera (EBUSY)");
+	if (rc == 0 && c->nhops) {
+		/* a link already on before this session (not switched on by it)
+		 * is worth knowing when the session then delivers nothing */
+		for (i = 0; i < c->nhops; i++)
+			if ((c->hops[i].flags & MEDIA_LNK_FL_ENABLED) &&
+			    !(c->hops[i].flags & MEDIA_LNK_FL_IMMUTABLE))
+				ir_log(IR_LOG_INFO, "IR path link %s -> %s was already enabled",
+				       ent_name(&t, c->hops[i].src_ent),
+				       ent_name(&t, c->hops[i].sink_ent));
+	}
 	topo_free(&t);
 	if (rc < 0)
 		goto fail;
@@ -887,10 +991,14 @@ fail:
 	return rc;
 }
 
-/* At daemon start: disable links an earlier run left enabled. Only links on
- * the bridge's own path qualify: a link whose source is the IR sensor's
- * CSIPHY, and a CSID -> VFE link of a CSID that CSIPHY feeds. Everything else,
- * the RGB camera's links above all, is left alone. */
+/* At daemon start and before every session: disable links left enabled on
+ * the IR path. Only links on the bridge's own path qualify: a link whose
+ * source is the IR sensor's CSIPHY, a CSID -> VFE link of a CSID that CSIPHY
+ * feeds, and a CSID -> VFE link of the configured CSID while no other CSIPHY
+ * feeds its sink (with nothing on its sink it cannot stream; left behind, it
+ * makes route_free() call the configured route taken). Everything else, the
+ * RGB camera's links above all, is left alone. A link in use is refused by
+ * the kernel (EBUSY) and stays. */
 int ir_camss_release_stale(void)
 {
 	struct ir_camss c;
@@ -919,6 +1027,25 @@ int ir_camss_release_stale(void)
 		    sp->entity_id == phy_id)
 			own_csid[n_own++] = dp->entity_id;
 	}
+	{
+		const struct media_v2_entity *pc = ent_by_name(&t, pref.csid);
+		int foreign = 0, listed = 0;
+
+		for (k = 0; pc && k < t.nlinks; k++) {
+			const struct media_v2_link *l = &t.links[k];
+			const struct media_v2_pad *sp = pad_by_id(&t, l->source_id);
+			const struct media_v2_pad *dp = pad_by_id(&t, l->sink_id);
+
+			if (is_data_link(l) && (l->flags & MEDIA_LNK_FL_ENABLED) && sp && dp &&
+			    dp->entity_id == pc->id && sp->entity_id != phy_id)
+				foreign = 1;
+		}
+		for (i = 0; pc && i < n_own; i++)
+			if (own_csid[i] == pc->id)
+				listed = 1;
+		if (pc && !foreign && !listed && n_own < 16)
+			own_csid[n_own++] = pc->id;
+	}
 	for (pass = 0; pass < 2; pass++) { /* downstream CSID -> VFE links first */
 		for (k = 0; k < t.nlinks; k++) {
 			const struct media_v2_link *l = &t.links[k];
@@ -944,15 +1071,18 @@ int ir_camss_release_stale(void)
 			h.src_pad = sp->index;
 			h.sink_ent = dp->entity_id;
 			h.sink_pad = dp->index;
-			if (setup_link(c.media_fd, &h, 0) == 0)
+			if (setup_link(c.media_fd, &h, 0) == 0) {
 				released++;
-			else
+				ir_log(IR_LOG_INFO, "released leftover IR path link %s:%u -> %s:%u",
+				       ent_name(&t, h.src_ent), h.src_pad, ent_name(&t, h.sink_ent),
+				       h.sink_pad);
+			} else
 				ir_log(IR_LOG_DEBUG, "stale link %u:%u -> %u:%u not released (in use)",
 				       h.src_ent, h.src_pad, h.sink_ent, h.sink_pad);
 		}
 	}
 	if (released)
-		ir_log(IR_LOG_INFO, "released %d IR path link(s) left enabled by an earlier run", released);
+		ir_log(IR_LOG_INFO, "released %d IR path link(s) left enabled", released);
 	rc = released;
 out_topo:
 	topo_free(&t);
@@ -988,7 +1118,7 @@ int ir_camss_find_holders(char *out, size_t len)
 	struct ir_camss c;
 	struct topo t;
 	uint32_t video_ent = 0, sensor_ent = 0, phy_id = 0, sensor_id = 0;
-	struct route routes[MAX_ROUTES], *rt;
+	struct ir_route routes[MAX_ROUTES], *rt;
 	unsigned nn = 0, i, nr, found = 0, denied = 0;
 	char node[128];
 	DIR *proc;
@@ -1014,11 +1144,14 @@ int ir_camss_find_holders(char *out, size_t len)
 		/* the route the bridge would use: the first free one, else the configured */
 		nr = build_routes(&t, routes, MAX_ROUTES);
 		rt = &routes[0];
-		for (i = 0; i < nr; i++)
-			if (route_free(&t, phy_id, &routes[i])) {
+		for (i = 0; i < nr; i++) {
+			char why[160];
+
+			if (route_free(&t, phy_id, &routes[i], why, sizeof(why))) {
 				rt = &routes[i];
 				break;
 			}
+		}
 		rc = plan_path(&t, &c, rt, &video_ent, &sensor_ent);
 	}
 	if (rc == 0) {
@@ -1199,6 +1332,173 @@ int ir_find_node_holders(const char *node, char *out, size_t len)
 	return (int)found;
 }
 
+int ir_irq_action_match(const char *actions, const char *name)
+{
+	size_t nl = name ? strlen(name) : 0;
+	const char *p = actions;
+
+	if (!actions || !nl)
+		return 0;
+	while (*p) {
+		size_t len = strcspn(p, ",\n");
+
+		/* an action is "<device>_<name>" (camss: dev_name + "_msm_csid1") */
+		if (len > nl && p[len - nl - 1] == '_' && !strncmp(p + len - nl, name, nl))
+			return 1;
+		if (len == nl && !strncmp(p, name, nl))
+			return 1;
+		p += len;
+		if (*p)
+			p++;
+	}
+	return 0;
+}
+
+long long ir_irq_sum(const char *per_cpu_count)
+{
+	const char *p = per_cpu_count;
+	long long sum = 0;
+	int any = 0;
+
+	if (!p)
+		return -1;
+	while (*p && *p != '\n') {
+		char *end;
+		long long v = strtoll(p, &end, 10);
+
+		if (end == p || v < 0)
+			return -1;
+		sum += v;
+		any = 1;
+		p = end;
+		if (*p == ',')
+			p++;
+		else if (*p && *p != '\n')
+			return -1;
+	}
+	return any ? sum : -1;
+}
+
+/* Interrupt count of the CAMSS block <name> (msm_csiphy0, msm_csid1,
+ * msm_vfe1), from /sys/kernel/irq (readable in the unit's sandbox, unlike
+ * /proc/interrupts under ProcSubset=pid). -1 when not found. */
+static long long irq_count(const char *name)
+{
+	DIR *d;
+	struct dirent *e;
+	long long total = -1;
+
+	if (!name[0])
+		return -1;
+	d = opendir("/sys/kernel/irq");
+	if (!d)
+		return -1;
+	while ((e = readdir(d)) != NULL) {
+		char p[96], buf[1024];
+		size_t n;
+		long long v;
+		FILE *f;
+
+		if (e->d_name[0] < '0' || e->d_name[0] > '9')
+			continue;
+		snprintf(p, sizeof(p), "/sys/kernel/irq/%.20s/actions", e->d_name);
+		f = fopen(p, "re");
+		if (!f)
+			continue;
+		n = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+		buf[n] = 0;
+		if (!ir_irq_action_match(buf, name))
+			continue;
+		snprintf(p, sizeof(p), "/sys/kernel/irq/%.20s/per_cpu_count", e->d_name);
+		f = fopen(p, "re");
+		if (!f)
+			continue;
+		n = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+		buf[n] = 0;
+		v = ir_irq_sum(buf);
+		if (v >= 0)
+			total = (total < 0 ? 0 : total) + v;
+	}
+	closedir(d);
+	return total;
+}
+
+/* msm_vfe1_rdi0 -> msm_vfe1 (the VFE's interrupt is per block, not per RDI) */
+static void vfe_block_name(const char *rdi, char *out, size_t len)
+{
+	const char *u = strstr(rdi, "_rdi");
+
+	snprintf(out, len, "%.*s", u ? (int)(u - rdi) : (int)strlen(rdi), rdi);
+}
+
+static void irq_snapshot(const struct ir_camss *c, long long out[3])
+{
+	char vfe[NAME_LEN];
+
+	vfe_block_name(c->rdi_name, vfe, sizeof(vfe));
+	out[0] = irq_count(c->phy_name);
+	out[1] = irq_count(c->csid_name);
+	out[2] = irq_count(vfe);
+}
+
+void ir_camss_diagnose(const struct ir_camss *c, int prio)
+{
+	long long now_irq[3], d[3];
+	char vfe[NAME_LEN], holders[2048], *line, *save = NULL;
+	struct topo t;
+	unsigned i, k;
+	int n;
+
+	irq_snapshot(c, now_irq);
+	for (i = 0; i < 3; i++)
+		d[i] = (now_irq[i] >= 0 && c->irq_start[i] >= 0) ? now_irq[i] - c->irq_start[i] : -1;
+	vfe_block_name(c->rdi_name, vfe, sizeof(vfe));
+	/* the CSID raises an interrupt per frame (buf-done moved there on this
+	 * CAMSS): a handful only means nothing arrived from the CSIPHY */
+	ir_log(prio, "no-frame diagnosis: interrupts during the session: %s %lld, %s %lld, %s %lld "
+	       "(-1: unknown); CSID near 0 = no data from the sensor/CSIPHY, CSID counting "
+	       "but no frames = CSID/VFE side", c->phy_name, d[0], c->csid_name, d[1], vfe, d[2]);
+	if (c->media_fd >= 0 && topo_load(c->media_fd, &t) == 0) {
+		const struct media_v2_entity *phy = ent_by_name(&t, c->phy_name);
+		const struct media_v2_entity *cs = ent_by_name(&t, c->csid_name);
+		const struct media_v2_entity *rd = ent_by_name(&t, c->rdi_name);
+
+		for (k = 0; k < t.nlinks; k++) {
+			const struct media_v2_link *l = &t.links[k];
+			const struct media_v2_pad *sp = pad_by_id(&t, l->source_id);
+			const struct media_v2_pad *dp = pad_by_id(&t, l->sink_id);
+
+			if (!is_data_link(l) || !(l->flags & MEDIA_LNK_FL_ENABLED) || !sp || !dp)
+				continue;
+			if (!((phy && (sp->entity_id == phy->id || dp->entity_id == phy->id)) ||
+			      (cs && (sp->entity_id == cs->id || dp->entity_id == cs->id)) ||
+			      (rd && (sp->entity_id == rd->id || dp->entity_id == rd->id))))
+				continue;
+			for (i = 0; i < c->nhops; i++)
+				if (c->hops[i].src_ent == sp->entity_id &&
+				    c->hops[i].src_pad == sp->index &&
+				    c->hops[i].sink_ent == dp->entity_id &&
+				    c->hops[i].sink_pad == dp->index)
+					break;
+			ir_log(prio, "no-frame diagnosis: link %s:%u -> %s:%u enabled%s%s",
+			       ent_name(&t, sp->entity_id), sp->index, ent_name(&t, dp->entity_id),
+			       dp->index, (l->flags & MEDIA_LNK_FL_IMMUTABLE) ? " (immutable)" : "",
+			       i == c->nhops ? " (not on the IR path)" :
+			       c->hops[i].we_enabled ? " (by this session)" : " (before this session)");
+		}
+		topo_free(&t);
+	}
+	n = ir_camss_find_holders(holders, sizeof(holders));
+	if (n == 0)
+		ir_log(prio, "no-frame diagnosis: no other process holds the IR path nodes or the "
+		       "CAMSS media device");
+	for (line = n > 0 ? strtok_r(holders, "\n", &save) : NULL; line;
+	     line = strtok_r(NULL, "\n", &save))
+		ir_log(prio, "no-frame diagnosis: %s", line);
+}
+
 int ir_camss_queue(struct ir_camss *c, unsigned index)
 {
 	struct v4l2_buffer b;
@@ -1225,6 +1525,7 @@ int ir_camss_start(struct ir_camss *c)
 		if (rc < 0)
 			return rc;
 	}
+	irq_snapshot(c, c->irq_start);
 	if (ir_ioctl(c->video_fd, VIDIOC_STREAMON, &type) < 0) {
 		rc = -errno;
 		ir_log(IR_LOG_ERR, "STREAMON %s: %s", c->video_path, strerror(errno));
