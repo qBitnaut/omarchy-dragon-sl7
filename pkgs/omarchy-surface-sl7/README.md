@@ -37,6 +37,7 @@ Iris video firmware).
 | 1 | initramfs modules and firmware hook | `/etc/mkinitcpio.conf.d/zz-omarchy-surface-sl7.conf`, `/usr/lib/initcpio/install/sl7-firmware` |
 | 2 | (retired) the x86 Surface module filter | - |
 | 3 | kernel command line, `ENABLE_UKI`, UKI device trees | `/etc/limine-entry-tool.d/omarchy-surface-sl7.conf`, `85-omarchy-surface-sl7-dtbs.hook`, `/usr/lib/omarchy-surface-sl7/update-uki-dtbs`, `/etc/boot/hooks/pre.d/25-omarchy-sl7-device-trees`, `/usr/lib/omarchy-surface-sl7/set-boot-order` |
+| 3c | which kernel boots by default: `linux-omarchy` or `linux-sl7` (section 3c) | `/usr/bin/omarchy-surface-sl7-kernel`, `/usr/lib/omarchy-surface-sl7/set-boot-order` |
 | 4 | touch resume | `/usr/lib/systemd/system-sleep/omarchy-surface-sl7`, `/usr/lib/omarchy-surface-sl7/restart-iptsd` |
 | 5 | factory Wi-Fi/BT MAC | dependency `microsoft-surface-snapdragon-addresses` (Omarchy's); `sl7-doctor` checks it |
 | 6 | no Pro Audio on the speaker card | `/usr/share/wireplumber/wireplumber.conf.d/50-omarchy-surface-sl7.conf`, `.../scripts/omarchy-surface-sl7/guard-pro-audio.lua` |
@@ -123,7 +124,10 @@ it never writes `surface_device_modules.conf` on the SL7. The filter in
   explicitly sets `ENABLE_UKI=no`, the scriptlet warns.
 - `/etc/default/limine` is read after the drop-ins, so a drop-in cannot change
   `BOOT_ORDER`; `set-boot-order` (run from the scriptlet, idempotent) prepends
-  `linux-sl7` to it and keeps `linux-aarch64` as a later rescue entry.
+  `linux-sl7` to it and keeps `linux-aarch64` as a later rescue entry. That is the package
+  default for a machine with no choice recorded: once `BOOT_ORDER` names `linux-sl7`
+  anywhere it is left alone, so `omarchy-surface-sl7-kernel` (3c) can make `linux-omarchy`
+  the default and an upgrade does not undo it.
 - **Device trees.** `linux-sl7` keeps its DTBs in `/usr/lib/modules/<kver>/dtbs/qcom`.
   Omarchy 4.6's `omarchy-update-qualcomm-device-trees` owns the `# BEGIN/END OMARCHY
   QUALCOMM DEVICE TREES` block in `/etc/kernel/uki.conf` (`DeviceTree=` for this machine's
@@ -155,8 +159,9 @@ it never writes `surface_device_modules.conf` on the SL7. The filter in
 ### 3b. Kernel trial: Omarchy's `linux-omarchy` next to `linux-sl7`
 
 Omarchy's own kernel can be installed beside `linux-sl7` and booted once from the Limine
-menu, while `linux-sl7` stays the default and `linux-aarch64` the rescue entry. It is a
-trial: nothing installs `linux-omarchy`, and removing it restores the previous state.
+menu, while `linux-sl7` stays the default and `linux-aarch64` the rescue entry (3c makes
+`linux-omarchy` the default). It is a trial: nothing installs `linux-omarchy`, and removing it
+restores the previous state.
 
 **One UKI configuration per kernel.** `limine-mkinitcpio` runs the boot pre-hooks once,
 then builds every kernel's UKI with `mkinitcpio --uki`, which hands
@@ -293,7 +298,8 @@ front camera at about 19 fps.
    hang), lock screen unlocks with the password, battery percentage and charging
    (`omarchy-battery-status`), a lid close of a minute and back (touchpad, Wi-Fi), and
    after it `journalctl -b -g 'spi-hid|ath12k' > ~/trial-2-resume.txt`.
-7. Back to `linux-sl7`: reboot (it is the default). To roll back, on `linux-sl7`:
+7. Back to `linux-sl7`: reboot (it is the default, unless you made `linux-omarchy` the
+   default with 3c: then pick `linux-sl7` in the menu). To roll back, on `linux-sl7`:
 
    ```sh
    omarchy-pkg-drop linux-omarchy-dtbs linux-omarchy
@@ -351,6 +357,104 @@ front camera at about 19 fps.
    The next image build removes `/var/lib/omarchy-surface-sl7/dtbs/linux-omarchy` and the
    `linux-omarchy` UKI gets the stock trees again. If `linux-omarchy` does not come up, the
    Limine default is still `linux-sl7`.
+
+### 3c. Default kernel: `omarchy-surface-sl7-kernel`
+
+With `linux-omarchy` installed next to `linux-sl7` (3b), which of the two Limine boots by
+default is a choice, made with one command and not by the package. The package default
+stays `linux-sl7` first (`set-boot-order`).
+
+```sh
+omarchy-surface-sl7-kernel status                  # BOOT_ORDER in effect, default, installed, running
+sudo omarchy-surface-sl7-kernel linux-omarchy      # linux-omarchy first, linux-sl7 second
+sudo omarchy-surface-sl7-kernel linux-sl7          # and back
+sudo omarchy-surface-sl7-kernel linux-omarchy --dry-run   # the checks and the new order, nothing changed
+```
+
+**What it does.** It writes `BOOT_ORDER="<chosen>, <the other>, <the rest as it was>"` to
+`/etc/default/limine` (read last by `limine-entry-tool`, so it beats every drop-in,
+including Omarchy's `omarchy-defaults.conf`), adding a `*` if there is none: the
+`linux-aarch64` rescue entry matches only that, so it always comes after both. For the
+laptop, `linux-omarchy, linux-sl7, linux-omarchy-*, *, *fallback, Snapshots`. Then it
+rebuilds the chosen kernel's boot image with `limine-mkinitcpio <kernel>`, which rewrites
+`limine.conf` in `BOOT_ORDER` order. `default_entry` (Omarchy's template points it at the
+first kernel entry) and the kernel command lines are not touched. If the chosen kernel is
+not first in `limine-entry-tool --tree` afterwards, the old file comes back and the old
+first kernel is rebuilt. The setting is compatible with Omarchy's own `omarchy kernel
+set <kernel>` (it keeps the order of the other entries), and `omarchy kernel get` reads it.
+
+**Checks before it changes anything** (errors stop it unless `--force`; warnings do not):
+
+- the kernel is installed, and the boot loader is Limine;
+- the device tree block of the UKI configuration the kernel's image will use lists
+  romulus13 (`uki.conf`, or `/etc/omarchy-surface-sl7/uki-linux-omarchy.conf` for
+  `linux-omarchy`), or the machine resets at boot;
+- for `linux-omarchy`: `linux-omarchy-dtbs`' `/boot/dtbs/linux-omarchy/qcom/x1e80100-microsoft-romulus13.dtb`
+  exists (else it would boot `linux-sl7`'s trees with no touchpad or touchscreen), and
+  `iommu.passthrough=0` is in a `limine-entry-tool.d` drop-in (ours: 3b);
+- warnings: no `omarchy-sl7-dtbs` or its overlaid tree missing (no IR camera, no face
+  unlock; the password works), no `v4l2loopback` module for `linux-omarchy` (install
+  `linux-omarchy-v4l2loopback`: the IR bridge cannot create its device), no second kernel.
+
+**Which kernel's UKI gets which device trees does not depend on the order.** Every boot
+image build runs the pre-hooks (3), and the mkinitcpio drop-in
+`zz-omarchy-sl7-uki-config.conf` picks `uki-linux-omarchy.conf` for a kernel whose module
+tree says `linux-omarchy` and `uki.conf` for every other (`linux-sl7`, `linux-aarch64`),
+so both UKIs stay right whichever is first. The initramfs and firmware additions
+(`zz-omarchy-surface-sl7.conf`, the `sl7-firmware` hook) are `mkinitcpio` drop-ins and
+apply to every kernel's image, `linux-aarch64`'s too (every entry is optional there).
+`iommu.passthrough=0` is in `[default]` and applies to every kernel (a no-op on the
+others).
+
+**Upgrades and Omarchy updates.** `set-boot-order` (scriptlet, every upgrade) leaves a
+`BOOT_ORDER` that names `linux-sl7` alone. Omarchy 4.6's migrations that write
+`BOOT_ORDER` (`1789325478`, once behind a marker, and it exits on anything but x86_64;
+`1791077437`, N1x only) do not run on this machine, and its package drop-in
+`omarchy-defaults.conf` is read before `/etc/default/limine`. A future migration that rewrites `/etc/default/limine` would show in
+`sl7-doctor` (below): the `BOOT_ORDER` line reports the default kernel.
+
+**On `linux-omarchy` as the default.** Works: touchpad, touchscreen, keyboard, Wi-Fi,
+Bluetooth, audio, microphone, webcam, suspend, battery, and with `omarchy-sl7-dtbs` and
+`linux-omarchy-v4l2loopback` face unlock (3b). Lost against `linux-sl7`: eDP VRR, and
+`sl7-powermeter`'s PLD telemetry. `sl7-ir-bridge` (needs the `v4l2loopback` module of the
+running kernel and trusts only a reviewed `vd55g0`), `omarchy-sl7-faceunlock`,
+`omarchy-sl7-battery`, `sl7-doctor`'s device tree provenance check and the kernel test
+entries (`omarchy-sl7-test-entry`: `linux-sl7` entries, inserted after the `linux-sl7`
+entry wherever it is) do not assume which kernel booted; the doctor WARNs (v4l2loopback,
+overlay, `BOOT_ORDER`) where a feature is gone.
+
+**Runbook** (on the laptop, as the user; `omarchy-sl7-dtbs` and
+`linux-omarchy-v4l2loopback` installed, a trial as in 3b already done):
+
+1. Snapshot, and check the baseline:
+
+   ```sh
+   sudo OMARCHY_PATH=/usr/share/omarchy omarchy-snapshot create
+   omarchy-surface-sl7-kernel status
+   sudo sl7-doctor > ~/default-0-doctor.txt; tail -n 1 ~/default-0-doctor.txt
+   ```
+
+2. Switch (about a minute: it rebuilds the `linux-omarchy` UKI):
+
+   ```sh
+   sudo omarchy-surface-sl7-kernel linux-omarchy
+   ```
+
+3. Before rebooting, check (no FAIL, no `BOOT_ORDER` or `kernel trial` WARN):
+
+   ```sh
+   omarchy-surface-sl7-kernel status          # Default kernel: linux-omarchy
+   sudo sl7-doctor > ~/default-1-doctor.txt; grep -E 'BOOT_ORDER|kernel trial|uki.conf|v4l2loopback' ~/default-1-doctor.txt; tail -n 1 ~/default-1-doctor.txt
+   ```
+
+4. Reboot, then `uname -r` (`7.3.6-29-omarchy`), `sudo sl7-doctor`, and the checks of
+   3b step 6 (touchpad, touchscreen, Wi-Fi, audio, camera, `sudo -k; sudo true` for face
+   unlock, a lid close).
+5. Rollback: boot `linux-sl7` from the Limine menu (tap an arrow key from the Surface
+   logo on; `quiet: yes` hides the menu otherwise, timeout 1 s) and, there,
+   `sudo omarchy-surface-sl7-kernel linux-sl7`. The menu entry works even when
+   `linux-omarchy` does not boot at all. `linux-aarch64` (no touchpad, no SL7 device
+   trees) is the last resort, and the snapshot entry after it.
 
 ### 4. Touch
 
@@ -1027,7 +1131,7 @@ running kernel and DT, 3 cpufreq policies, SAM
 modules in the initramfs (from `/boot/initramfs-linux-sl7*.img`, or with a UKI from its
 `.initrd` PE section, copied to a temp file for `lsinitcpio`; INFO when the UKI cannot be read
 as this user or has no `.initrd`), Omarchy's generated initramfs drop-ins (item 1: WARN when one
-is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware (the zap shader must be the SL7's in `updates/`: WARN when only the packaged Surface Pro 11 copy is there; the DSP images from either place), iptsd units, `BOOT_ORDER`, uki.conf (the device tree block
+is missing and our fallback is in use, FAIL when one lacks a module we dropped), firmware (the zap shader must be the SL7's in `updates/`: WARN when only the packaged Surface Pro 11 copy is there; the DSP images from either place), iptsd units, `BOOT_ORDER` (PASS when `linux-sl7` and `linux-omarchy`, where installed, are named before the `*` that also matches the `linux-aarch64` rescue entry, and it says which is the default; WARN when the first kernel named is not installed, the rescue kernel would come first, a wildcard leads, or an installed one is left to the `*`; INFO when the running kernel is not the default; with `linux-omarchy` first also WARN for a missing `linux-omarchy-dtbs` tree or `v4l2loopback` module; `omarchy-surface-sl7-kernel`, 3c), uki.conf (the device tree block
 must list romulus13; while `linux-sl7` is installed it must be `/boot/dtbs/qcom`'s copy, identical
 to the newest linux-sl7's when readable, and `DeviceTree=` must be in that directory, else FAIL),
 with `linux-omarchy` installed the kernel trial (3b: each UKI's device tree, the
@@ -1470,7 +1574,7 @@ laptop, until it finishes. `lspci` comes from the optional `pciutils`.
 ### 10. Scriptlet
 
 `post_install`/`post_upgrade`: remove the legacy keyboard-neutralise unit link, update the DTBs and UKI
-block, put linux-sl7 first in BOOT_ORDER, warn about `ENABLE_UKI=no`, print the firmware instructions when the zap
+block, put linux-sl7 first in BOOT_ORDER unless it is already named there (3c), warn about `ENABLE_UKI=no`, print the firmware instructions when the zap
 shader is absent from `updates/`, retire the DSP copies that `microsoft-surface-laptop-7-firmware`
 duplicates (item 7), then rebuild with `limine-mkinitcpio` (or `mkinitcpio -P`). The rebuild
 is skipped in a chroot (pacstrap/mkarchiso; the installer builds the image) and when

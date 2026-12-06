@@ -42,14 +42,15 @@ jobs:
             sl7-usb-rpm sl7-park omarchy-sl7-powermode omarchy-sl7-test-entry \
             omarchy-sl7-wifi-powersave.dispatcher sl7-camera-check omarchy-sl7-bag-guard \
             omarchy-surface-sl7-camera-stage omarchy-sl7-preupdate-check \
-            omarchy-surface-sl7-low-battery-poweroff
-          shellcheck -x -s bash -S warning tests/doctor-provenance.sh tests/update-uki-dtbs.sh tests/initramfs.sh tests/firmware.sh tests/uki-config-dropin.sh
+            omarchy-surface-sl7-low-battery-poweroff omarchy-surface-sl7-kernel
+          shellcheck -x -s bash -S warning tests/doctor-provenance.sh tests/update-uki-dtbs.sh tests/initramfs.sh tests/firmware.sh tests/uki-config-dropin.sh tests/boot-order.sh
           shellcheck -s bash -S warning zz-omarchy-sl7-uki-config.conf
           bash tests/doctor-provenance.sh
           bash tests/update-uki-dtbs.sh
           bash tests/initramfs.sh
           bash tests/firmware.sh
           bash tests/uki-config-dropin.sh
+          bash tests/boot-order.sh
           luac5.4 -p guard-pro-audio.lua
           for f in sl7-vrr-rate sl7-proftop sl7-camera-tuning; do
             python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f"
@@ -121,6 +122,7 @@ jobs:
             usr/lib/omarchy-surface-sl7/camera-stage \
             usr/lib/systemd/system/omarchy-surface-sl7-camera-stage.service \
             usr/bin/sl7-doctor \
+            usr/bin/omarchy-surface-sl7-kernel \
             usr/bin/omarchy-sl7-repo-ensure \
             etc/pacman.d/omarchy-sl7.conf \
             etc/skel/.config/omarchy/hooks/pre-refresh-pacman.d/10-omarchy-sl7-repo \
