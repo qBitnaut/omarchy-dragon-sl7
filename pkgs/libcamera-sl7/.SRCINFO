@@ -1,7 +1,7 @@
 pkgbase = libcamera
 	pkgdesc = A complex camera support library for Linux, Android, and ChromeOS
 	pkgver = 0.7.2
-	pkgrel = 4.6
+	pkgrel = 4.7
 	url = https://libcamera.org/
 	arch = aarch64
 	makedepends = cmake
@@ -37,6 +37,7 @@ pkgbase = libcamera
 	source = 0005-pipeline-simple-ignore-the-vd55g-infrared-sensor.patch
 	source = 0006-ipa-simple-awb-exclude-clipped-pixels-from-grey-world.patch
 	source = 0007-ipa-simple-agc-lower-exposure-when-blocks-clip.patch
+	source = 0008-ipa-simple-agc-lengthen-the-frame-in-low-light-by-raising-vblank.patch
 	sha256sums = SKIP
 	sha256sums = 8e8b99ff804ffd75d9bbc845dd4616edf0e0cea7c0eb175e47583b8488f33368
 	sha256sums = 9e01e2cb82c120b5140345e00527c1b9362b322f79e471ba42d1bda2b5d55a13
@@ -46,6 +47,7 @@ pkgbase = libcamera
 	sha256sums = c5dac90d6a328c5f80170fe4e26d2741b3173b31dd8034388d7460a96cc94507
 	sha256sums = dd3a908f2d495cd8d45caf45a6031dac69b931495e35ce2ed692f4eeebca6097
 	sha256sums = 5b9824a2e0ce9d68ae0c03605c489a366e5b31a2a785650fe900bb305ce65f4f
+	sha256sums = 663c8dbd02406aede7e7ea9f3210b4ab3907f52481ec0015accd35fd6a2b8087
 
 pkgname = libcamera
 	license = Apache-2.0

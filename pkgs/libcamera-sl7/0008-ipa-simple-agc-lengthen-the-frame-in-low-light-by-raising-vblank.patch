@@ -1,0 +1,315 @@
+From 5d1b0a7e0c3f4e2a9b6d8c1f7a2e4b3c9d0e1f2a Mon Sep 17 00:00:00 2001
+From: Chris McLaughlin <19711592+qBitnaut@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 12:00:00 -0500
+Subject: [PATCH 8/8] ipa: simple: agc: lengthen the frame in low light by
+ raising VBLANK
+
+In dim light the AGC pins the exposure time and the gain at their limits
+and the picture stays dark, because the exposure time limit follows from
+the frame length the sensor driver chose (30 fps for the OV02C10). Let
+the AGC trade frame rate for brightness: once the exposure time is at its
+limit and the gain is at its maximum and the frame is still too dark,
+raise VBLANK so that the exposure time limit grows with it, up to a frame
+duration of 66 ms (15 fps). The exposure time follows the same
+proportional steps as before.
+
+The extension is a multiple of 64 lines, lowered only when the exposure
+time needs two steps less than it provides, and dropped when the
+exposure time falls below 85% of the normal limit or the gain below 90%
+of its maximum, so that it does not hunt. When the frame gets brighter,
+the extended exposure time is shortened before the gain is reduced.
+
+The simple pipeline handler registers VBLANK with DelayedControls (the
+sensor VBLANK delay, written ahead of the other controls because it
+changes the exposure limits) when the sensor has the control, and so
+reports the VBLANK in effect back to the IPA with the other sensor
+controls. The IPA changes nothing unless it sees that value, so a sensor
+without VBLANK, or a pipeline that does not report it, behaves as before.
+VBLANK is only sent when the AGC changed it.
+
+Signed-off-by: Chris McLaughlin <19711592+qBitnaut@users.noreply.github.com>
+---
+ src/ipa/simple/algorithms/agc.cpp        |  99 ++++++++++++++++++++++++++++++++++++---
+ src/ipa/simple/ipa_context.h             |  13 +++++
+ src/ipa/simple/soft_simple.cpp           |  38 +++++++++++++++
+ src/libcamera/pipeline/simple/simple.cpp |  13 +++++
+ 4 files changed, 155 insertions(+), 8 deletions(-)
+
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -85,6 +85,60 @@
+ static constexpr float kClippedPenaltyPerRatio = 4.0;
+ static constexpr float kClippedMaxPenalty = 0.8;
+
++/*
++ * In low light, once the exposure time and the gain are both at their limits,
++ * the AGC may lengthen the frame (raise VBLANK) to allow a longer exposure time,
++ * which lowers the frame rate. The exposure time may grow up to
++ * IPASessionConfiguration::agc.exposureCap lines (15 fps). The sensor driver
++ * ties the maximum exposure time to the frame length, so the exposure time
++ * limit rises by the same number of lines as VBLANK.
++ *
++ * The extension is a multiple of kVblankStep lines, so that it is not rewritten
++ * for every small change of the exposure time. It is lowered only when the
++ * exposure time needs two steps less than it provides, and dropped altogether
++ * when the exposure time is back below kVblankReleaseExposure of the normal
++ * limit or the gain below kVblankReleaseGain of its maximum.
++ */
++static constexpr int32_t kVblankStep = 64;
++static constexpr double kVblankReleaseExposure = 0.85;
++static constexpr double kVblankReleaseGain = 0.9;
++
++/* The most lines the frame may be extended by, 0 if it cannot be. */
++static int32_t vblankExtensionMax(const IPAContext &context)
++{
++	const auto &config = context.configuration.agc;
++	const auto &state = context.activeState.agc;
++
++	if (!state.vblankKnown)
++		return 0;
++
++	return std::max<int32_t>(0, std::min(config.exposureCap - config.exposureMax,
++					     config.vblankMax - state.vblankBase));
++}
++
++static void updateVblankExtension(IPAContext &context, int32_t exposure, double again)
++{
++	const auto &config = context.configuration.agc;
++	auto &state = context.activeState.agc;
++
++	if (!state.vblankKnown)
++		return;
++
++	if (exposure > config.exposureMax) {
++		int32_t target = (exposure - config.exposureMax + kVblankStep - 1) /
++				 kVblankStep * kVblankStep;
++		target = std::min(target, vblankExtensionMax(context));
++
++		if (target > state.vblankExt ||
++		    state.vblankExt - target >= 2 * kVblankStep)
++			state.vblankExt = target;
++	} else if (state.vblankExt > 0 &&
++		   (exposure < config.exposureMax * kVblankReleaseExposure ||
++		    again < config.againMax * kVblankReleaseGain)) {
++		state.vblankExt = 0;
++	}
++}
++
+ Agc::Agc()
+ {
+ }
+@@ -129,8 +183,13 @@
+ 	 * Apply the factor to the total exposure (exposure time times gain)
+ 	 * and split it between the two in one go.
+ 	 */
++	const int32_t extensionMax = vblankExtensionMax(context);
++
+ 	if (factor > 1.0f) {
+-		/* Scene too dark: increase exposure first, then gain. */
++		/*
++		 * Scene too dark: increase exposure first, then gain, and
++		 * lengthen the frame for what the gain cannot deliver.
++		 */
+ 		double remaining = factor;
+
+ 		if (exposure < context.configuration.agc.exposureMax) {
+@@ -144,24 +203,45 @@
+
+ 		/* Only the part the exposure time could not deliver goes to the gain. */
+ 		if (exposure >= context.configuration.agc.exposureMax && remaining > 1.0) {
++			const double againOld = again;
+ 			double next = again * remaining;
+ 			if (next - again < context.configuration.agc.againMinStep)
+ 				again += context.configuration.agc.againMinStep;
+ 			else
+ 				again = next;
++
++			/* What the gain could not deliver goes to the exposure time. */
++			again = std::min(again, context.configuration.agc.againMax);
++			double leftover = remaining * againOld / again;
++			if (extensionMax > 0 && leftover > 1.001) {
++				int32_t target = static_cast<int32_t>(exposure * leftover);
++				exposure = std::min(std::max(target, exposure + 1),
++						    context.configuration.agc.exposureMax + extensionMax);
++			}
+ 		}
+ 	} else {
+-		/* Scene too bright: decrease gain first, then exposure. */
++		/*
++		 * Scene too bright: shorten an extended frame first, then
++		 * decrease gain, then exposure.
++		 */
+ 		double remaining = factor;
+
+-		if (again > context.configuration.agc.again10) {
+-			double next = std::max(again * factor,
++		if (exposure > context.configuration.agc.exposureMax) {
++			int32_t next = static_cast<int32_t>(exposure * factor);
++			next = std::clamp(std::min(next, exposure - 1),
++					  context.configuration.agc.exposureMax, exposure);
++			remaining = std::min(static_cast<double>(factor) * exposure / next, 1.0);
++			exposure = next;
++		}
++
++		if (remaining < 0.999 && again > context.configuration.agc.again10) {
++			double next = std::max(again * remaining,
+ 					       context.configuration.agc.again10);
+ 			if (again - next < context.configuration.agc.againMinStep)
+ 				next = std::max(again - context.configuration.agc.againMinStep,
+ 						context.configuration.agc.again10);
+-			remaining = next > 0.0 ? std::min(static_cast<double>(factor) * again / next, 1.0)
+-					       : factor;
++			remaining = next > 0.0 ? std::min(remaining * again / next, 1.0)
++					       : remaining;
+ 			again = next;
+ 		}
+
+@@ -173,17 +253,20 @@
+ 	}
+
+ 	exposure = std::clamp(exposure, context.configuration.agc.exposureMin,
+-			      context.configuration.agc.exposureMax);
++			      context.configuration.agc.exposureMax + extensionMax);
+ 	again = std::clamp(again, context.configuration.agc.againMin,
+ 			   context.configuration.agc.againMax);
+
++	updateVblankExtension(context, exposure, again);
++
+ 	context.activeState.agc.exposure = exposure;
+ 	context.activeState.agc.again = again;
+
+ 	LOG(IPASoftExposure, Debug)
+ 		<< "exposureMSV " << exposureMSV
+ 		<< " error " << error << " factor " << factor
+-		<< " exp " << exposure << " again " << again;
++		<< " exp " << exposure << " again " << again
++		<< " vblank +" << context.activeState.agc.vblankExt;
+ }
+
+ void Agc::process(IPAContext &context,
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -29,6 +29,12 @@
+ 		int32_t exposureMin, exposureMax;
+ 		double againMin, againMax, again10, againMinStep;
+ 		utils::Duration lineDuration;
++		/*
++		 * Largest VBLANK the sensor accepts (0 if it has no VBLANK
++		 * control) and the exposure time, in lines, that keeps the frame
++		 * duration below the lowest acceptable frame rate.
++		 */
++		int32_t vblankMax, exposureCap;
+ 	} agc;
+ 	struct {
+ 		std::optional<uint8_t> level;
+@@ -41,6 +47,13 @@
+ 		double again;
+ 		bool valid;
+ 		unsigned int updates;
++		/*
++		 * Frame length extension: the VBLANK in use when streaming
++		 * started, and how many lines the AGC has added on top of it.
++		 * vblankSentExt is the extension last sent to the sensor.
++		 */
++		bool vblankKnown;
++		int32_t vblankBase, vblankExt, vblankSentExt;
+ 	} agc;
+
+ 	struct {
+--- a/src/ipa/simple/soft_simple.cpp
++++ b/src/ipa/simple/soft_simple.cpp
+@@ -41,6 +41,12 @@
+ /* Maximum number of frame contexts to be held */
+ static constexpr uint32_t kMaxFrameContexts = 16;
+
++/*
++ * Longest frame duration, in microseconds, the AGC may use in low light by
++ * raising VBLANK (15 fps).
++ */
++static constexpr double kMaxFrameDurationUs = 66000.0;
++
+ class IPASoftSimple : public ipa::soft::IPASoftInterface, public Module
+ {
+ public:
+@@ -220,6 +226,16 @@
+ 		context_.configuration.agc.exposureMin = 1;
+ 	}
+
++	const auto vblankIt = sensorInfoMap_.find(V4L2_CID_VBLANK);
++	const double lineDurationUs =
++		context_.configuration.agc.lineDuration.get<std::micro>();
++	if (vblankIt != sensorInfoMap_.end() && lineDurationUs > 0.0) {
++		context_.configuration.agc.vblankMax =
++			vblankIt->second.max().get<int32_t>();
++		context_.configuration.agc.exposureCap =
++			static_cast<int32_t>(kMaxFrameDurationUs / lineDurationUs);
++	}
++
+ 	int32_t againMin = gainInfo.min().get<int32_t>();
+ 	int32_t againMax = gainInfo.max().get<int32_t>();
+ 	int32_t againDef = gainInfo.def().get<int32_t>();
+@@ -306,6 +322,22 @@
+ 	int32_t again = sensorControls.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
+ 	frameContext.sensor.gain = camHelper_ ? camHelper_->gain(again) : again;
+
++	/*
++	 * The pipeline handler reports VBLANK only when it can apply it. Without
++	 * it, or without the control, the frame length is never touched.
++	 */
++	auto &agcState = context_.activeState.agc;
++	if (context_.configuration.agc.vblankMax > 0 &&
++	    !agcState.vblankKnown && sensorControls.contains(V4L2_CID_VBLANK)) {
++		agcState.vblankBase = sensorControls.get(V4L2_CID_VBLANK).get<int32_t>();
++		agcState.vblankKnown = true;
++		LOG(IPASoft, Debug)
++			<< "VBLANK " << agcState.vblankBase
++			<< ", exposure may extend from "
++			<< context_.configuration.agc.exposureMax << " to "
++			<< context_.configuration.agc.exposureCap;
++	}
++
+ 	ControlList metadata(controls::controls);
+ 	for (const auto &algo : algorithms())
+ 		algo->process(context_, frame, frameContext, stats_, metadata);
+@@ -325,6 +357,12 @@
+ 	ctrls.set(V4L2_CID_ANALOGUE_GAIN,
+ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
+
++	/* Only send VBLANK when the AGC changed it. */
++	if (agcState.vblankKnown && agcState.vblankExt != agcState.vblankSentExt) {
++		ctrls.set(V4L2_CID_VBLANK, agcState.vblankBase + agcState.vblankExt);
++		agcState.vblankSentExt = agcState.vblankExt;
++	}
++
+ 	setSensorControls.emit(ctrls);
+ }
+
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -570,6 +570,13 @@
+ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
+ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
+ 	};
++	/*
++	 * The software ISP lengthens the frame in low light by raising VBLANK. It
++	 * is written ahead of the other controls, as it changes the exposure
++	 * limits. The IPA does nothing of the sort for a sensor without it.
++	 */
++	if (sensor_->controls().find(V4L2_CID_VBLANK) != sensor_->controls().end())
++		params[V4L2_CID_VBLANK] = { delays.vblankDelay, true };
+ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
+
+ 	LOG(SimplePipeline, Debug)
+@@ -1054,6 +1061,12 @@
+ 	 */
+ 	if (!frameStartEmitter_) {
+ 		ControlList ctrls(sensorControls);
++		/* VBLANK first, as it changes the exposure limits. */
++		if (ctrls.contains(V4L2_CID_VBLANK)) {
++			ControlList vblank(sensor_->controls());
++			vblank.set(V4L2_CID_VBLANK, ctrls.get(V4L2_CID_VBLANK));
++			sensor_->setControls(&vblank);
++		}
+ 		sensor_->setControls(&ctrls);
+ 	}
+ }
