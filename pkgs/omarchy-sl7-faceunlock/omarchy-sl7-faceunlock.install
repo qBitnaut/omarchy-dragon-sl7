@@ -20,12 +20,15 @@ post_install() {
 
 post_upgrade() {
   systemctl --global enable omarchy-sl7-faceunlock-menu.service omarchy-sl7-faceunlock-lock.service >/dev/null 2>&1 || true
-  # The lock screen overlay lives in each user's home, so it cannot be refreshed
-  # from here; the lock service does it at the next login (never while locked).
-  echo '[face unlock] Lock screen overlay: refreshed at your next login, or now, while unlocked:'
-  echo '[face unlock]   omarchy-sl7-faceunlock lock apply && omarchy-restart-shell'
-  echo '[face unlock] Then check the shell journal for TypeErrors from nate.howdy-lock, and run'
-  echo '[face unlock] omarchy-shell lock status after one lock/unlock cycle (expect "locked":false).'
+  # The lock screen plugin lives in each user's home, so it cannot be changed
+  # from here; the lock service does that at the next login (never while locked).
+  echo '[face unlock] Howdy Lock (nate.howdy-lock) is no longer supported. If you use it, your'
+  echo '[face unlock] next login switches back to the Omarchy lock screen (its files are kept).'
+  echo '[face unlock] For face unlock at the lock screen, while unlocked:'
+  echo '[face unlock]   omarchy-sl7-faceunlock lock sl7'
+  echo '[face unlock] (also how an installed one is updated).'
+  echo '[face unlock] Its settings: Super+Space, "Lock Screen Settings" (under System). To show'
+  echo '[face unlock] the row now: omarchy-sl7-faceunlock --menu-install (else at next login).'
 }
 
 pre_remove() {
@@ -43,5 +46,8 @@ pre_remove() {
 post_remove() {
   echo '[face unlock] PAM lines removed. Enrolled faces stay in howdy-next (sudo howdy clear).'
   echo '[face unlock] Per-user leftovers: the menu rows (omarchy-sl7-faceunlock --menu-remove,'
-  echo '[face unlock] run before removal) and the nate.howdy-lock plugin (omarchy plugin remove nate.howdy-lock).'
+  echo '[face unlock] run before removal) and, if it was ever installed, the old Howdy Lock plugin'
+  echo '[face unlock] (omarchy plugin remove nate.howdy-lock).'
+  echo '[face unlock] SL7 lock screen, if used: omarchy plugin enable omarchy.lock &&'
+  echo '[face unlock]   rm -rf ~/.config/omarchy/plugins/qbitnaut.sl7-lock && omarchy-restart-shell'
 }

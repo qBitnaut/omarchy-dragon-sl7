@@ -1,5 +1,5 @@
 [Unit]
-Description=Re-apply the Face Unlock lock screen overlay after a package update (skipped while locked)
+Description=Check the Face Unlock lock screen at login (never acts while locked)
 ConditionPathExists=/usr/bin/omarchy-sl7-faceunlock
 After=graphical-session.target
 

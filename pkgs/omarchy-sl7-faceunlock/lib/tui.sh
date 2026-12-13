@@ -16,11 +16,10 @@ notify() {
 # --- status -------------------------------------------------------------------
 
 status_json() {
-  local user stacks faces lock_state lid
+  local user stacks faces lid
   user=$(sl7_user)
   stacks=$(pam_status_lines | jq -Rn '[inputs | split("=") | {key: .[0], value: .[1]}] | from_entries')
   faces=$(jq -c '.faces // []' "$(snapshot_file)" 2>/dev/null || printf '[]')
-  lock_state=$(lock_enabled_state)
   lid=$(lid_state)
   jq -n --arg user "$user" \
     --argjson installed "$(howdy_installed && echo true || echo false)" \
@@ -30,13 +29,15 @@ status_json() {
     --arg camera_path "$CAMERA" --arg camera "$(camera_state)" \
     --arg emitter "$(emitter_state)" --arg lid "$lid" \
     --argjson faces "${faces:-[]}" --argjson stacks "$stacks" \
-    --arg lock_plugin "$lock_state" \
-    --argjson lock_patched "$(lock_patched && echo true || echo false)" \
+    --arg legacy_lock "$(lock_legacy_state)" \
+    --arg sl7_lock "$(sl7lock_state)" \
+    --argjson sl7_lock_current "$(sl7lock_current && echo true || echo false)" \
     '{user: $user, howdy: {installed: $installed, version: $version},
       bridge: $bridge, bridge_busy: ($bridge_busy == "stuck"),
       foreign_writer: ($foreign == "foreign"), camera: {path: $camera_path, state: $camera},
       emitter: $emitter, lid: $lid, faces: $faces, stacks: $stacks,
-      lock_plugin: {state: $lock_plugin, patched: $lock_patched}}'
+      legacy_lock: {state: $legacy_lock},
+      sl7_lock: {state: $sl7_lock, current: $sl7_lock_current}}'
 }
 
 # mark LEVEL TEXT: good | warn | bad
@@ -104,14 +105,14 @@ status_text() {
     *) mark warn "face unlock for $s: off" ;;
     esac
   done
-  s=$(lock_enabled_state)
-  if lock_patched; then
-    mark good "lock screen plugin $LOCK_ID: patched, $s"
-  elif [[ $s == absent ]]; then
-    mark warn "lock screen plugin $LOCK_ID: not installed"
-  else
-    mark warn "lock screen plugin $LOCK_ID: installed, not patched ($s)"
-  fi
+  s=$(sl7lock_state)
+  case $s in
+  enabled) mark good "lock screen plugin $SL7_LOCK_ID: enabled$(sl7lock_current || echo ', update waiting (lock sl7)')" ;;
+  absent) mark warn "lock screen: Omarchy's own, without face unlock (Lock screen menu to change)" ;;
+  *) mark warn "lock screen plugin $SL7_LOCK_ID: installed, $s" ;;
+  esac
+  [[ $(lock_legacy_state) != enabled ]] ||
+    mark warn "$LEGACY_LOCK_ID is still enabled and no longer supported: omarchy-sl7-faceunlock lock stock"
   s=$(lid_state)
   mark good "lid (logind): $s"
   case $(emitter_state) in
@@ -202,7 +203,7 @@ stack_test_hint() {
   case $1 in
   sudo) note "Test in a SECOND terminal: sudo -k && sudo true   (face, or password after the camera times out)" ;;
   polkit) note "Test: pkexec true   (Omarchy's polkit dialog appears)" ;;
-  lock) note "Test: lock with Super+Ctrl+L and press 'Unlock with face' (needs the lock plugin)" ;;
+  lock) note "Test: lock with Super+Ctrl+L and click the face icon (needs the SL7 lock screen)" ;;
   esac
 }
 
@@ -449,8 +450,8 @@ Expect: the camera looks for you; if it does not match you get the password prom
 Also try with the camera covered: the password must still work." ;;
   polkit) say "Test it: in another terminal run:  pkexec true
 Expect: Omarchy's polkit dialog; face first, then the password." ;;
-  lock) say "Test it: install the lock plugin (Lock screen menu) if you have not, lock with Super+Ctrl+L
-and press 'Unlock with face'. The password box always stays available." ;;
+  lock) say "Test it: turn on the SL7 lock screen (Lock screen menu) if you have not, lock with
+Super+Ctrl+L and click the face icon. The password box always stays available." ;;
   esac
   if [[ $stack == lock ]] && command -v pamtester >/dev/null 2>&1; then
     say ""
@@ -490,22 +491,20 @@ ui_lock() {
   local choice
   while true; do
     ui_header "Lock screen"
-    say "Plugin: $LOCK_ID (nate8199, MIT), pinned at $LOCK_PIN"
-    say "Installed: $(lock_enabled_state)   Patched for howdy-next: $(lock_patched && echo yes || echo no)"
+    say "SL7 lock screen ($SL7_LOCK_ID): $(sl7lock_state)"
     say "PAM service omarchy-lock-face: $(pam_state lock)"
     say ""
-    note "Adds an 'Unlock with face' button; the camera runs only when you press it. 5 failed tries, then password only."
-    note "The overlay patch swaps howdy-git's compare.py for PAM. If it fails to apply the stock lock stays."
-    choice=$(ui_menu "" "Install and enable" "Re-apply patch (after an upgrade)" "Update plugin and re-apply" "Remove plugin" "Back") || return 0
+    note "A face icon inside the password field. The camera runs only when you ask."
+    note "5 failed tries, then password only."
+    choice=$(ui_menu "" "Use the SL7 lock screen (restarts the shell)" "Back to the stock lock screen" "Remove the SL7 lock plugin" "Back") || return 0
     case $choice in
-    "Install and enable")
+    "Use the SL7"*)
       [[ $(pam_state lock) == enabled ]] || toggle_stack lock on
-      ui_confirm "Install $LOCK_ID? It runs unsandboxed inside omarchy-shell; its code is MIT and was verified at $LOCK_PIN." && lock_install
+      sl7lock_install
       ui_pause
       ;;
-    "Re-apply patch"*) lock_reapply; ui_pause ;;
-    "Update plugin"*) lock_update; ui_pause ;;
-    "Remove plugin") lock_remove; ui_pause ;;
+    "Back to the stock"*) sl7lock_stock; ui_pause ;;
+    "Remove the SL7"*) sl7lock_remove; ui_pause ;;
     *) return 0 ;;
     esac
   done
@@ -602,8 +601,11 @@ ui_remove() {
   if ui_confirm "Also delete all enrolled faces?"; then
     sl7_priv_pw faces-clear "$(sl7_user)" && ok "faces deleted"
   fi
-  if lock_installed && ui_confirm "Also remove the $LOCK_ID plugin (stock lock screen returns)?"; then
-    lock_remove
+  [[ $(lock_legacy_state) != enabled ]] || sl7lock_stock
+  [[ ! -d $(lock_legacy_dir) ]] ||
+    note "The old $LEGACY_LOCK_ID plugin is kept. To delete it: omarchy plugin remove $LEGACY_LOCK_ID"
+  if sl7lock_installed && ui_confirm "Also remove the $SL7_LOCK_ID plugin (stock lock screen returns)?"; then
+    sl7lock_remove
   fi
   if ui_confirm "Hide the Face Unlock rows from the Omarchy menu?"; then
     menu_remove

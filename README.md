@@ -289,7 +289,7 @@ If a later Omarchy change drops the repository, `sudo omarchy-sl7-repo-ensure` p
 ### Day to day
 
 - The reference laptop runs Omarchy **stable 4.6.0**; the add-on and the Face Unlock lock
-  overlay are certified against it.
+  screen are certified against it.
 - `omarchy update` carries our packages (`linux-sl7`, `iptsd`, `omarchy-surface-sl7`
   and the face unlock packages), because the repository sits above Omarchy's in
   `pacman.conf`. Always update through `omarchy update`: Omarchy 4.6 refuses a direct
@@ -489,7 +489,9 @@ Built on the work of the community:
 - **alex-lentz/iptsd:** the iptsd fork with Surface Laptop 7 touchpad support.
 - **valeronm/sl7-mac:** factory Wi-Fi and Bluetooth addresses.
 - **nathawat/howdy-next:** face authentication; the AUR package it builds on.
-- **nate8199/omarchy-plugin-howdy-face:** the lock screen overlay we patch.
+- **nate8199/omarchy-plugin-howdy-face:** the face unlock flow of our lock screen is
+  ported from it.
+- **fbnmtz/veil:** the password box shapes of our lock screen.
 - **v4l2loopback:** the virtual camera device behind `sl7-ir-bridge`.
 - **petm5/vd55g** (and ST's GPL firmware arrays): the VD55G0 IR sensor driver.
 - **scuggo** (and Nikkuss): the msm variable refresh patch and QSPI work.

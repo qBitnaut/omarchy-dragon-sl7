@@ -540,6 +540,7 @@ Design notes for each deliverable below: `power/ideas/01`–`06` in the research
 - Face auth: **howdy-next 3.4.2** (C++, needs OpenCV ≥5: ALARM has opencv 5.0.0, yyjson, libinih; no dlib/Python). AUR PKGBUILD is `x86_64`-only: add aarch64. Alternatives blocked: visage (no `onnxruntime` in ALARM), howdy-git (no dlib). Not `linux-enable-ir-emitter` (UVC-only); not the fma965 plugin as-is.
 - PAM: `auth sufficient pam_howdy.so` above `pam_unix`, never `required`; `workaround = off`. Order: **sudo and polkit first**, lock screen **last**, always with a root shell open.
 - Lock screen: Omarchy 4.0 quattro uses the Quickshell lock with PAM services `omarchy-lock-password`/`omarchy-lock-fingerprint`; **omacom/omarchy #8336** (open) adds `omarchy-lock-face` + a howdy wizard and is the path to track (#5212 closed as its duplicate). On hyprlock: `ignore_empty_input=false` (#910, #562); #535 unlock-on-reload must be tested.
+- Shipped (2026-12): the package's own lock screen, `qbitnaut.sl7-lock`, a clone of `omarchy.lock` that uses `omarchy-lock-face` (`pkgs/omarchy-sl7-faceunlock`).
 
 **Eye and thermal safety rule:** never leave the IR VCSEL on continuously at 700 mA. Keep the driver's duty-cycle cap and the PMIC safety timer; during channel discovery use low current and short flash timeouts only.
 

@@ -1,9 +1,6 @@
 #!/bin/bash
 # Fixture tests for omarchy-sl7-faceunlock. No real PAM, no sudo, no camera.
-# Usage: tests/run-tests.sh   (set SL7_TEST_NATE_REPO to a local clone of
-# nate8199/omarchy-plugin-howdy-face at e5e5402 to run the lock-plugin tests
-# offline; otherwise it is cloned from GitHub, or the tests are skipped).
-# SL7_REQUIRE_LOCK_TESTS=1 (set in CI) turns a skipped lock block into a failure.
+# Usage: tests/run-tests.sh
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 LIB=$ROOT/lib
@@ -60,9 +57,14 @@ PAM
 H=$LIB/root-helper
 
 # --- static ---------------------------------------------------------------------
+# Git's mode is what gets packaged and run in CI; a checkout with core.fileMode
+# off hides a missing x bit.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  check "scripts are executable in git" bash -c "cd '$ROOT' && git ls-files | while read -r f; do [[ \$(head -c2 -- \"\$f\") != '#!' ]] || git ls-files -s -- \"\$f\" | grep -q '^100755' || exit 1; done"
+fi
 check "no trailing whitespace" bash -c "! grep -rIn '[[:space:]]\$' '$ROOT' --exclude-dir=.git"
 if command -v shellcheck >/dev/null; then
-  check "shellcheck -S warning" shellcheck -S warning -x "$APP" "$LIB"/*.sh "$H" "$LIB/lid-closed" "$ROOT/tests/run-tests.sh" "$ROOT/tests/fake-howdy"
+  check "shellcheck -S warning" shellcheck -S warning -x "$APP" "$LIB"/*.sh "$H" "$LIB/lid-closed" "$ROOT/omarchy-sl7-lock-settings" "$ROOT/tests/run-tests.sh" "$ROOT/tests/fake-howdy"
 fi
 
 # --- lid gate -------------------------------------------------------------------
@@ -305,6 +307,7 @@ JSONC
 cp "$SL7_MENU_FILE" "$T/menu.orig"
 check "menu install" "$APP" --menu-install
 check "menu valid after install" bash -c "sed -E '/^[[:space:]]*\/\/.*\$/d' '$SL7_MENU_FILE' | sed -zE 's/,([[:space:]]*[]}])/\1/g' | jq -e 'has(\"setup.security.face\") and has(\"remove.security.face\") and has(\"personal.notes\")'"
+check "menu: lock settings row under System" bash -c "sed -E '/^[[:space:]]*\/\/.*\$/d' '$SL7_MENU_FILE' | sed -zE 's/,([[:space:]]*[]}])/\1/g' | jq -e '.\"system.lock-settings\" | .label == \"Lock Screen Settings\" and .action == \"omarchy-sl7-lock-settings\" and (.icon | length) == 1'"
 check "menu backup created" bash -c "ls '$SL7_MENU_FILE'.bak.*"
 cp "$SL7_MENU_FILE" "$T/menu.once"
 check "menu install idempotent" "$APP" --menu-install
@@ -319,179 +322,408 @@ printf '{ "a": \n' >"$SL7_MENU_FILE"
 check_not "menu refuses broken file" "$APP" --menu-install
 check "broken file left alone" bash -c "[[ \$(cat '$SL7_MENU_FILE') == '{ \"a\": ' ]]"
 
-# --- lock plugin overlay ------------------------------------------------------------------------
-nate=${SL7_TEST_NATE_REPO:-}
-if [[ -z $nate ]]; then
-  nate=$T/nate
-  git clone -q https://github.com/nate8199/omarchy-plugin-howdy-face.git "$nate" 2>/dev/null || nate=""
+# --- SL7 lock: settings parser (pure JS) -----------------------------------------------------
+if command -v node >/dev/null; then
+  cat >"$T/settings-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library$/m, '')
+const { parse, defaults, effectiveDim, pictureUrl } = new Function(src + '\nreturn { parse, defaults, effectiveDim, pictureUrl }')()
+const d = defaults()
+assert.deepStrictEqual(d, { clock: true, date: true, background: 'desktop', battery: false, user: false,
+  userName: '', picture: '', passwordStyle: 'theme', blur: 100, dim: null })
+for (const bad of ['', undefined, '{', '[]', 'null', '3', '"x"', '{"clock":"no","date":0,"background":"web"}'])
+  assert.deepStrictEqual(parse(bad), d)
+assert.deepStrictEqual(parse('{"clock":false,"background":"wallpaper","other":1}'),
+  { ...d, clock: false, background: 'wallpaper' })
+assert.deepStrictEqual(parse('{"date":false}'), { ...d, date: false })
+assert.deepStrictEqual(parse('{"battery":1,"user":"yes","userName":5,"picture":[],"passwordStyle":"x","blur":"0","dim":"0"}'), d)
+assert.deepStrictEqual(parse('{"battery":true,"user":true,"userName":"A","picture":"~/a.png","passwordStyle":"pill","blur":0,"dim":500}'),
+  { ...d, battery: true, user: true, userName: 'A', picture: '~/a.png', passwordStyle: 'pill', blur: 50, dim: 90 })
+assert.strictEqual(parse('{"blur":1e999}').blur, 100)
+assert.strictEqual(parse(JSON.stringify({ userName: 'x'.repeat(500) })).userName.length, 64)
+assert.strictEqual(effectiveDim(d), 45)
+assert.strictEqual(effectiveDim(parse('{"dim":0}')), 20)
+assert.strictEqual(effectiveDim(parse('{"background":"wallpaper"}')), 0)
+assert.strictEqual(effectiveDim(parse('{"background":"wallpaper","dim":0}')), 0)
+assert.strictEqual(pictureUrl('~/My Pictures/a#1.PNG', '/home/t'), 'file:///home/t/My%20Pictures/a%231.PNG')
+for (const bad of ['', 'a.png', 'http://x/a.png', '/etc/passwd', '/dev/zero.png', '/proc/x.png', '/a/\ud800.png'])
+  assert.strictEqual(pictureUrl(bad, '/home/t'), '')
+JS
+  check "sl7 lock settings: defaults, overrides and invalid input" node "$T/settings-test.js" "$LIB/sl7-lock/SettingsModel.js"
+  # the floors the lock itself applies, whatever reaches the view
+  cat >"$T/floor-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const qml = fs.readFileSync(process.argv[2], 'utf8')
+const expr = name => {
+  const m = qml.match(new RegExp('^  readonly property \\w+ ' + name + ': (.+)$', 'm'))
+  assert(m, name)
+  return m[1]
+}
+const view = new Function('backdropBlur', 'backdropDim',
+  'const blurScale = ' + expr('blurScale') + '; const dimChosen = ' + expr('dimChosen') +
+  '; const desktopDim = ' + expr('desktopDim') + '; return { blurScale, desktopDim }')
+for (const blur of [-1e9, -1, 0, 0.1, 1, 99, NaN, Infinity, undefined])
+  for (const dim of [-1e9, -1, 0, 0.1, 0.45, 99, NaN, Infinity, undefined]) {
+    const v = view(blur, dim)
+    assert(v.blurScale >= 0.5 && v.blurScale <= 1.5, 'blur ' + blur)
+    assert(v.desktopDim >= 0.2 && v.desktopDim <= 0.9, 'dim ' + dim)
+  }
+assert.deepStrictEqual(view(1, -1), { blurScale: 1, desktopDim: 0.45 })
+assert(/^      blurMultiplier: 1\.5 \* root\.blurScale$/m.test(qml))
+assert(/opacity: backdrop\.status === Image\.Ready \? root\.desktopDim : root\.wallpaperDim/.test(qml))
+JS
+  check "sl7 lock: blur and dim floors in the view" node "$T/floor-test.js" "$LIB/sl7-lock/LockView.qml"
+  check "sl7 lock: capture size is not a setting" grep -q 'readonly property int downscale: 12' "$LIB/sl7-lock/Backdrop.qml"
+  cat >"$T/edit-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library$/m, '')
+const { update, reset } = new Function(src + '\nreturn { update, reset }')()
+assert.deepStrictEqual(JSON.parse(update('', 'clock', false)), { clock: false })
+assert.deepStrictEqual(JSON.parse(update('{"mine":{"a":[1]},"clock":true}', 'clock', false)), { mine: { a: [1] }, clock: false })
+assert.deepStrictEqual(JSON.parse(reset('{"mine":1,"clock":false,"dim":3}', ['clock', 'dim'])), { mine: 1 })
+for (const bad of ['{', '[]', 'null', '"x"', '3']) {
+  assert.strictEqual(update(bad, 'clock', false), null)
+  assert.strictEqual(reset(bad, ['clock']), null)
+}
+JS
+  check "lock settings window: edits keep unknown keys and spare invalid files" node "$T/edit-test.js" "$LIB/lock-settings/Edit.js"
+  cat >"$T/face-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const qml = fs.readFileSync(process.argv[2], 'utf8')
+const fns = ['startFace', 'stopFaceScan', 'capFaceAttempts', 'cancelFace', 'handleFaceFinished'].map(name => {
+  const m = qml.match(new RegExp('^  function ' + name + '(\\([^)]*\\) \\{\\n[\\s\\S]*?\\n  \\})$', 'm'))
+  assert(m, name)
+  return 's.' + name + ' = function' + m[1]
+})
+const load = new Function('s', 'with (s) {\n' + fns.join('\n') + '\n}')
+function lock() {
+  const s = {
+    lockRequested: true, sessionLock: { secure: true }, faceConfigured: true,
+    authenticatingPassword: false, faceAuthenticating: false, faceUnavailable: false,
+    faceLockedOut: false, faceAttempts: 0, maxFaceAttempts: 5, failureMessage: '', scans: 0,
+    I18n: { t: (key, fallback) => fallback },
+    faceWatchdog: { restart() {}, stop() {} },
+    runWake() {}, logEvent() {}, finishUnlock() {}
+  }
+  s.facePam = { active: false, start() { s.scans++; this.active = true; return true }, abort() { this.active = false } }
+  load(s)
+  return s
+}
+// every way of ending a scan uses an attempt
+// (a scan that completes has left its PAM conversation inactive)
+const completed = unavailable => s => { s.facePam.active = false; s.handleFaceFinished(false, unavailable) }
+for (const end of [s => s.cancelFace(), s => s.stopFaceScan(), completed(false), completed(true)]) {
+  const s = lock()
+  for (let i = 0; i < 20; i++) {
+    s.startFace()
+    end(s)
+  }
+  assert.strictEqual(s.scans, 5)
+  assert.strictEqual(s.faceAttempts, 5)
+  assert.strictEqual(s.faceLockedOut, true)
+}
+JS
+  check "sl7 lock: five scans per lock, cancelled ones included" node "$T/face-test.js" "$LIB/sl7-lock/Service.qml"
+else
+  skip=$((skip + 1))
+  printf 'SKIP sl7 lock settings (no node)\n'
 fi
-if [[ -n $nate ]] && git -C "$nate" -c advice.detachedHead=false checkout -q e5e5402 2>/dev/null; then
-  fresh_env
-  mkdir -p "$T/bin" "$SL7_PLUGIN_DIR"
-  cat >"$T/bin/omarchy" <<STUB
-#!/bin/bash
-# stub: omarchy plugin add|enable|remove
-[[ \$1 == plugin ]] || exit 1
-case \$2 in
-add) git clone -q "\$3" "$SL7_PLUGIN_DIR/nate.howdy-lock" ;;
-enable) echo "enable \$3" >>"$T/omarchy.log" ;;
-remove) rm -rf "$SL7_PLUGIN_DIR/nate.howdy-lock" ;;
-update) echo "update" >>"$T/omarchy.log" ;;
-esac
-STUB
-  printf '#!/bin/bash\necho "disable $1" >>"%s/omarchy.log"\n[[ -e "%s/disable-fails" ]] || : >"%s/plugin-off"\n' "$T" "$T" "$T" >"$T/bin/omarchy-plugin-disable"
-  chmod +x "$T/bin/omarchy" "$T/bin/omarchy-plugin-disable"
-  export PATH=$T/bin:$PATH SL7_LOCK_URL=$nate
-  check "lock install applies patch then enables" "$APP" lock install
-  check "lock patched marker" grep -q 'sl7-faceunlock: PAM patch' "$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml"
-  check "lock no longer calls compare.py" bash -c "! grep -v '^//' '$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml' | grep -q '/usr/lib/howdy/compare.py \"'"
-  check "lock uses PAM service" grep -q 'config: "omarchy-lock-face"' "$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml"
-  check "lock keeps nate8199 license" grep -q 'nate8199' "$SL7_PLUGIN_DIR/nate.howdy-lock/LICENSE"
-  check "lock enabled after patch" grep -q 'enable nate.howdy-lock' "$T/omarchy.log"
-  check "lock apply idempotent" "$APP" lock apply
-  svc=$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml
-  check "lock state-sync marker" grep -q 'sl7-faceunlock: lock-state sync' "$svc"
-  check "lock locked uses the mirror" grep -q 'readonly property bool locked: lockRequested || sessionLockHeld || sessionLock.secure' "$svc"
-  check "lock has currentlyLocked and syncSessionLockState" bash -c "grep -q 'function currentlyLocked()' '$svc' && grep -q 'function syncSessionLockState()' '$svc' && grep -q 'function releaseLockRequest()' '$svc'"
-  check "lock no longer has freshLocked" bash -c "! grep -q 'freshLocked' '$svc'"
-  check "lock IPC lock() decides on the live state" bash -c "grep -A8 'function lock(): string' '$svc' | grep -q 'currentlyLocked()'"
-  check "lock upstream-4.0.6 marker" grep -q 'sl7-faceunlock: upstream 4.0.6 sync' "$svc"
-  check "lock uses the stranded-lock helper" grep -q 'omarchy-hyprland-session-lock-stranded' "$svc"
-  check "lock IPC has wake() for lid open (Omarchy 4.6)" bash -c "grep -q 'sl7-faceunlock: lid wake' '$svc' && grep -A3 'function wake(): string' '$svc' | grep -q 'root.runWake()'"
-  lv=$SL7_PLUGIN_DIR/nate.howdy-lock/LockView.qml
-  check "lock-view marker" grep -q 'sl7-faceunlock: lock-view sync' "$lv"
-  check "lock-view uses Commons.Color" bash -c "grep -q 'Commons.Color' '$lv' && ! grep -E '(^|[^.A-Za-z])Color\\.' '$lv' | grep -vq '^[[:space:]]*//'"
-  check "lock-view status text is plain" grep -q 'Text.PlainText' "$lv"
-  check "LockView.qml backup kept" test -f "$lv.sl7-orig"
-  check "LockView.qml backup is pristine" bash -c "[[ \$(sha256sum '$lv.sl7-orig' | cut -d' ' -f1) == d60d682b6972a179774096fba8ba3d9f3340ff8f1e9e48978ed32db556c5f69f ]]"
-  check "lock status reports each patch" bash -c "for p in howdy-lock-pam howdy-lock-state-sync howdy-lock-upstream-4.0.6 howdy-lock-view-4.0.6 howdy-lock-wake-4.6; do '$APP' lock status | grep -q \"\$p.patch: applied\" || exit 1; done"
-  check "lock status patched=yes" bash -c "'$APP' lock status | grep -q 'patched=yes'"
-  check "lock records the patch set" bash -c "[[ -s '$XDG_STATE_HOME/omarchy-sl7-faceunlock/lock-patchset' ]]"
-  # upgrade from a PAM-only overlay (previous package): apply adds the missing patch
-  cp -p "$svc" "$T/svc.full"
-  cp -p "$lv" "$T/lv.full"
-  cp -p "$svc.sl7-orig" "$svc"
-  cp -p "$lv.sl7-orig" "$lv"
-  patch -p1 -s -d "$SL7_PLUGIN_DIR/nate.howdy-lock" -i "$LIB/lock-patch/howdy-lock-pam.patch" >/dev/null 2>&1
-  check "PAM-only overlay reported" bash -c "'$APP' lock status | grep -q 'howdy-lock-state-sync.patch: missing'"
-  check "lock apply upgrades a PAM-only overlay" "$APP" lock apply
-  check "upgraded overlay equals a fresh one" bash -c "cmp -s '$svc' '$T/svc.full' && cmp -s '$lv' '$T/lv.full'"
-  # a plugin dir from the previous package (Service.qml patched, no LockView.qml backup)
-  cp -p "$lv.sl7-orig" "$lv"
-  rm -f "$lv.sl7-orig"
-  check "lock apply backs up an untouched LockView.qml" bash -c "'$APP' lock apply && cmp -s '$lv' '$T/lv.full' && test -f '$lv.sl7-orig'"
-  # login hook: skips while locked, applies when not, then goes quiet
-  cat >"$T/bin/omarchy-shell" <<STUB
+
+# --- lock settings window: launcher (stubbed quickshell) ---------------------
+fresh_env
+W=$T/lockwin
+mkdir -p "$W/bin" "$W/home/Pictures" "$W/run" "$W/omarchy/shell/Commons" "$W/omarchy/shell/Ui"
+printf '#!/bin/bash\nprintf "%%s|%%s|%%s\\n" "$*" "$OMARCHY_PATH" "$SL7_PICTURE_DIRS" >%s\n' "$W/args" >"$W/bin/quickshell"
+printf '#!/bin/bash\necho "[]"\n' >"$W/bin/hyprctl"
+printf '#!/bin/bash\nexit "$(cat %s 2>/dev/null || echo 1)"\n' "$W/lockrc" >"$W/bin/omarchy-hyprland-session-locked"
+chmod +x "$W/bin"/*
+lockwin() { env PATH="$W/bin:$PATH" HOME="$W/home" XDG_RUNTIME_DIR="$W/run" OMARCHY_PATH="$W/omarchy" "$ROOT/omarchy-sl7-lock-settings"; }
+RUN=$W/run/omarchy-sl7-lock-settings
+check "lock settings: launches in its own quickshell" lockwin
+check "lock settings: started apart from the shell" grep -qx -- "-n -p $RUN|$W/omarchy|$W/home/Pictures" "$W/args"
+for f in shell.qml Edit.js SettingsModel.js; do
+  check "lock settings: $f assembled" test -s "$RUN/$f"
+done
+check "lock settings: Omarchy modules linked" bash -c "[[ \$(readlink '$RUN/Commons') == '$W/omarchy/shell/Commons' && \$(readlink '$RUN/Ui') == '$W/omarchy/shell/Ui' ]]"
+check "lock settings: opens again" lockwin
+rm -f "$W/args"
+for rc in 0 2; do
+  echo "$rc" >"$W/lockrc"
+  check_not "lock settings: not opened when the lock check says $rc" lockwin
+done
+check_not "lock settings: nothing started on a locked session" test -e "$W/args"
+rm -f "$W/lockrc"
+# an open window is closed when the session locks, even one that ignores TERM
+printf '#!/bin/bash\ntrap "" TERM\necho $$ >%s\nwhile :; do sleep 0.1; done\n' "$W/qspid" >"$W/bin/quickshell"
+SL7_SETTINGS_POLL=0.1 lockwin >/dev/null 2>&1 &
+sup=$!
+for _ in {1..50}; do [[ -s $W/qspid ]] && break; sleep 0.1; done
+check "lock settings: stays open while unlocked" kill -0 "$(cat "$W/qspid")"
+echo 0 >"$W/lockrc"
+for _ in {1..50}; do kill -0 "$sup" 2>/dev/null || break; sleep 0.1; done
+check_not "lock settings: supervisor ends on lock" kill -0 "$sup"
+check_not "lock settings: window killed on lock" kill -0 "$(cat "$W/qspid")"
+rm -f "$W/lockrc"
+rm -rf "$W/omarchy/shell/Ui" "$W/args"
+check_not "lock settings: fails without Omarchy" lockwin
+check_not "lock settings: nothing started then" test -e "$W/args"
+check_not "lock settings: no app entry to outrank Lock" bash -c "ls '$ROOT'/*lock-settings*.desktop"
+check "lock settings: the lock plugin does not include the window" bash -c "! grep -rq 'lock-settings' '$LIB/sl7-lock'"
+
+# --- SL7 lock plugin: install, way back and health check (stubbed omarchy commands) ----------
+fresh_env
+B=$T/sl7bin
+S=$T/sl7state
+rm -rf "$B" "$S"
+mkdir -p "$B" "$S" "$SL7_PLUGIN_DIR"
+cat >"$B/omarchy-shell" <<STUB
 #!/bin/bash
 [[ \$1 == -q ]] && shift
-[[ \$1 == shell && \$2 == ping ]] && { [[ -e "$T/shell-down" ]] && exit 1; echo ok; exit 0; }
-[[ \$1 == lock && \$2 == status ]] && { [[ -e "$T/ipc-slow" ]] && { echo "Shell is not ready." >&2; exit 1; }; [[ -e "$T/ipc-dead" ]] && { echo "Target not found." >&2; exit 1; }; cat "$T/shell-state"; exit 0; }
-echo "\$*" >>"$T/shell.log"
-STUB
-  printf '#!/bin/bash\n[[ -e "%s/plugin-off" ]] && echo "[{\\"id\\":\\"nate.howdy-lock\\",\\"enabled\\":false}]" || echo "[{\\"id\\":\\"nate.howdy-lock\\",\\"enabled\\":true}]"\n' "$T" >"$T/bin/omarchy-plugin-list"
-  printf '#!/bin/bash\ncat "%s/hint"\n' "$T" >"$T/bin/loginctl"
-  printf '#!/bin/bash\nexit "$(cat "%s/session-rc")"\n' "$T" >"$T/bin/omarchy-hyprland-session-locked"
-  printf '#!/bin/bash\necho "$*" >>"%s/notify.log"\n' "$T" >"$T/bin/notify-send"
-  chmod +x "$T/bin/omarchy-shell" "$T/bin/omarchy-plugin-list" "$T/bin/loginctl" "$T/bin/notify-send" "$T/bin/omarchy-hyprland-session-locked"
-  cp -p "$svc.sl7-orig" "$svc"
-  cp -p "$lv.sl7-orig" "$lv"
-  patch -p1 -s -d "$SL7_PLUGIN_DIR/nate.howdy-lock" -i "$LIB/lock-patch/howdy-lock-pam.patch" >/dev/null 2>&1
-  rm -f "$XDG_STATE_HOME/omarchy-sl7-faceunlock/lock-patchset"
-  : >"$T/shell.log"
-  printf '{"locked":true,"requested":false,"sessionLocked":false,"secure":true}\n' >"$T/shell-state"
-  check "lock auto while locked succeeds" "$APP" lock auto
-  check "lock auto while locked edits nothing" bash -c "! grep -q 'lock-state sync' '$svc'"
-  printf '{"locked":true,"requested":false,"sessionLocked":false,"secure":false}\n' >"$T/shell-state"
-  check "lock auto ignores the stale cached locked" "$APP" lock auto
-  check "lock auto applied the missing patches" bash -c "grep -q 'sl7-faceunlock: lock-state sync' '$svc' && grep -q 'sl7-faceunlock: lock-view sync' '$lv'"
-  check "lock auto rescans plugins" grep -q 'shell rescanPlugins' "$T/shell.log"
-  : >"$T/shell.log"
-  check "lock auto is quiet once current" bash -c "'$APP' lock auto && [[ ! -s '$T/shell.log' ]]"
-  # lock health check: the shell answers but the plugin IPC is gone (waits set to 0 here)
-  export SL7_LOCK_HEALTH_WAIT=0 SL7_LOCK_SHELL_POLL=0 SL7_LOCK_SHELL_MAX=0
-  printf '{"locked":false,"requested":false,"sessionLocked":false,"secure":false}\n' >"$T/shell-state"
-  echo no >"$T/hint"
-  echo 1 >"$T/session-rc"
-  : >"$T/omarchy.log"
-  check "health: plugin IPC alive, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  : >"$T/ipc-slow"
-  check "health: IPC timing out is inconclusive, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  rm -f "$T/ipc-slow"
-  : >"$T/ipc-dead"
-  echo 0 >"$T/session-rc"
-  check "health: IPC dead, compositor says locked, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  echo 2 >"$T/session-rc"
-  check "health: IPC dead, lock undetermined, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  echo 1 >"$T/session-rc"
-  echo yes >"$T/hint"
-  check "health: IPC dead, LockedHint yes, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  echo no >"$T/hint"
-  : >"$T/shell-down"
-  check "health: shell not up, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  check "health: shell not up is logged" bash -c "'$APP' lock auto | grep -q 'did not answer'"
-  rm -f "$T/shell-down"
-  : >"$T/plugin-off"
-  check "health: plugin not enabled, nothing disabled" bash -c "'$APP' lock auto && ! grep -q disable '$T/omarchy.log'"
-  rm -f "$T/plugin-off"
-  : >"$T/disable-fails"
-  rm -f "$T/notify.log"
-  check "health: disable that does not take: lock auto succeeds" "$APP" lock auto
-  check "health: disable that does not take: not told the stock lock is back" bash -c "grep -q 'could not be disabled' '$T/notify.log' && ! grep -q 'stock Omarchy lock screen is back' '$T/notify.log'"
-  rm -f "$T/disable-fails" "$T/notify.log"
-  check "health: IPC dead, unlocked: lock auto succeeds" "$APP" lock auto
-  check "health: IPC dead, unlocked: plugin disabled" grep -q 'disable nate.howdy-lock' "$T/omarchy.log"
-  check "health: IPC dead, unlocked: user notified" grep -q 'stock Omarchy lock screen is back' "$T/notify.log"
-  rm -f "$T/ipc-dead" "$T/hint" "$T/notify.log" "$T/plugin-off" "$T/session-rc"
-  # stock lock drift report
-  mkdir -p "$T/omarchy-path/shell/plugins/lock"
-  printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/Service.qml"
-  printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/LockView.qml"
-  check "lock status: changed stock lock is reported" bash -c "OMARCHY_PATH='$T/omarchy-path' '$APP' lock status | grep -q 'stock-lock=differs from omarchy 4.6.0'"
-  check "lock status: missing stock lock is reported" bash -c "OMARCHY_PATH='$T/none' '$APP' lock status | grep -q 'stock-lock=absent'"
-  check "stock hashes are 64 hex digits" bash -c "source '$LIB/lock.sh' && [[ \$LOCK_STOCK_SERVICE_SHA256 =~ ^[0-9a-f]{64}\$ && \$LOCK_STOCK_LOCKVIEW_SHA256 =~ ^[0-9a-f]{64}\$ ]]"
-  # LockView.qml drift: nothing is written, Service.qml included
-  cp -p "$svc" "$T/svc.full"
-  cp -p "$svc.sl7-orig" "$svc"
-  patch -p1 -s -d "$SL7_PLUGIN_DIR/nate.howdy-lock" -i "$LIB/lock-patch/howdy-lock-pam.patch" >/dev/null 2>&1
-  printf 'import QtQuick\nItem {}\n' >"$lv"
-  rm -rf "$lv.sl7-orig" "$SL7_PLUGIN_DIR/nate.howdy-lock/.git"
-  check_not "drifted LockView.qml: apply fails" "$APP" lock apply
-  check "drifted LockView.qml: Service.qml is not half patched" bash -c "! grep -q 'sl7-faceunlock: lock-state sync' '$svc'"
-  check "drifted LockView.qml: file untouched" bash -c "[[ \$(head -n1 '$lv') == 'import QtQuick' ]]"
-  cp -p "$T/svc.full" "$svc"
-  cp -p "$T/lv.full" "$lv"
-  # upstream drift: patch must fail safe
-  rm -rf "$SL7_PLUGIN_DIR/nate.howdy-lock/.git" "$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml.sl7-orig"
-  printf 'import QtQuick\nItem {}\n' >"$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml"
-  : >"$T/omarchy.log"
-  check_not "drifted upstream: apply fails" "$APP" lock apply
-  check "drifted upstream: plugin disabled (stock lock stays)" grep -q 'disable nate.howdy-lock' "$T/omarchy.log"
-  check "drifted upstream: file untouched" bash -c "[[ \$(head -n1 '$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml') == 'import QtQuick' ]]"
-  check "lock remove" "$APP" lock remove
-
-  # omarchy-compat.sh: passes on the fixture checkout, fails when a dependency goes
-  export SL7_TEST_NATE_REPO=$nate
-  COMPAT=$ROOT/tests/omarchy-compat.sh
-  rm -rf "$T/fix"
-  cp -r "$ROOT/tests/fixtures/omarchy-min" "$T/fix"
-  check "compat: fixture checkout passes" "$COMPAT" "$T/fix"
-  sed -i '/borderError/d' "$T/fix/shell/Commons/Color.qml"
-  check_not "compat: fails when Color.lock.borderError is removed" "$COMPAT" "$T/fix"
-  check "compat: names the missing token" bash -c "'$COMPAT' '$T/fix' | grep -q '^FAIL Color.lock.borderError'"
-  cp "$ROOT/tests/fixtures/omarchy-min/shell/Commons/Color.qml" "$T/fix/shell/Commons/Color.qml"
-  rm -f "$T/fix/bin/omarchy-system-wake"
-  check_not "compat: fails when a helper binary is gone" "$COMPAT" "$T/fix"
-  cp -p "$ROOT/tests/fixtures/omarchy-min/bin/omarchy-system-wake" "$T/fix/bin/"
-  sed -i 's/function surfaceSpec(section, token, fallbackColor, fallbackWidth, alphaKey)/function surfaceSpec(section, token, fallbackColor)/' "$T/fix/shell/Commons/Border.qml"
-  check_not "compat: fails when Border.surfaceSpec changes signature" "$COMPAT" "$T/fix"
+[[ \$1 == shell ]] && { [[ -e $S/shell-down ]] && exit 1; exit 0; }
+[[ -e $S/ipc-slow ]] && { echo "Shell is not ready." >&2; exit 1; }
+[[ -e $S/silent ]] && { echo "Target not found." >&2; exit 1; }
+n=\$(cat $S/loading 2>/dev/null || echo 0)
+((n > 0)) && { echo \$((n - 1)) >$S/loading; echo "Target not found." >&2; exit 1; }
+[[ -e $S/locked ]] && { echo '{"secure":true}'; exit 0; }
+if [[ -e $S/ours ]]; then
+  [[ -e $S/broken ]] && { echo "Target not found." >&2; exit 1; }
+  echo '{"sl7Lock":true,"passwordPam":true,"secure":false,"requested":false,"sessionLocked":false}'
 else
-  if [[ ${SL7_REQUIRE_LOCK_TESTS:-} == 1 ]]; then
-    bad_ "lock plugin tests (required, but no clone of nate8199/omarchy-plugin-howdy-face at e5e5402)"
-  else
-    skip=$((skip + 1))
-    printf 'SKIP lock plugin tests (no clone of nate8199/omarchy-plugin-howdy-face)\n'
-  fi
+  echo '{"passwordPam":true,"secure":false,"requested":false,"sessionLocked":false}'
 fi
+STUB
+cat >"$B/omarchy-plugin-list" <<STUB
+#!/bin/bash
+on() { [[ -e $S/\$1 ]] && echo true || echo false; }
+stock=true
+[[ -e $S/ours || -e $S/nate ]] && stock=false
+echo "[{\"id\":\"qbitnaut.sl7-lock\",\"enabled\":\$(on ours)},{\"id\":\"nate.howdy-lock\",\"enabled\":\$(on nate)},{\"id\":\"omarchy.lock\",\"enabled\":\$stock}]"
+STUB
+cat >"$B/omarchy-plugin-enable" <<STUB
+#!/bin/bash
+echo "enable \$1" >>$S/log
+case \$1 in
+qbitnaut.sl7-lock) : >$S/ours ;;
+omarchy.lock) rm -f $S/ours $S/nate; $B/drop-nate ;;
+esac
+STUB
+cat >"$B/omarchy-plugin-disable" <<STUB
+#!/bin/bash
+echo "disable \$1" >>$S/log
+case \$1 in
+qbitnaut.sl7-lock) rm -f $S/ours ;;
+nate.howdy-lock) rm -f $S/nate; $B/drop-nate ;;
+esac
+STUB
+cat >"$B/drop-nate" <<STUB
+#!/bin/bash
+# the registry can only clear entries of a plugin it can still read
+f=\$HOME/.config/omarchy/shell.json
+[[ -d $SL7_PLUGIN_DIR/nate.howdy-lock && -f \$f ]] || exit 0
+jq '.plugins |= map(select(.id != "nate.howdy-lock")) | .disabledPlugins = [] | .cloneSourceRestores = []' "\$f" >"\$f.new" && mv "\$f.new" "\$f"
+STUB
+printf '#!/bin/bash\necho restart >>%s/log\n' "$S" >"$B/omarchy-restart-shell"
+printf '#!/bin/bash\n[[ -e %s/locked ]] && exit 0\nexit 1\n' "$S" >"$B/omarchy-hyprland-session-locked"
+printf '#!/bin/bash\necho no\n' >"$B/loginctl"
+printf '#!/bin/bash\necho "$*" >>%s/notify\n' "$S" >"$B/notify-send"
+# never the real pkill: record whether it ran before the stock lock was enabled
+printf '#!/bin/bash\ngrep -qs "enable omarchy.lock" %s/log && echo after >>%s/pkill || echo "before $*" >>%s/pkill\nexit 1\n' "$S" "$S" "$S" >"$B/pkill"
+chmod +x "$B"/*
+old_path=$PATH
+export PATH=$B:$PATH SL7_LOCK_HEALTH_WAIT=0 SL7_LOCK_SHELL_POLL=0 SL7_LOCK_SHELL_MAX=0
+P=$SL7_PLUGIN_DIR/qbitnaut.sl7-lock
+
+check "sl7 lock: manifest is a clone of omarchy.lock" jq -e '.id == "qbitnaut.sl7-lock" and .omarchy.clonedFrom == "omarchy.lock" and .keepLoaded' "$LIB/sl7-lock/manifest.json"
+check "sl7 lock: face unlock uses the PAM service" grep -q 'config: "omarchy-lock-face"' "$LIB/sl7-lock/Service.qml"
+check "sl7 lock: face scan only from the lock view" bash -c "[[ \$(grep -c 'startFace()' '$LIB/sl7-lock/Service.qml') == 2 ]] && grep -q 'onFaceUnlockRequested: root.startFace()' '$LIB/sl7-lock/Service.qml'"
+: >"$S/locked"
+check_not "sl7 lock: install refused while locked" "$APP" lock sl7
+check "sl7 lock: refused install copied nothing" test ! -e "$P"
+rm -f "$S/locked"
+: >"$S/nate"
+mkdir -p "$SL7_PLUGIN_DIR/nate.howdy-lock"
+: >"$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml"
+check "sl7 lock: install" "$APP" lock sl7
+check "sl7 lock: files are the shipped ones" diff -r "$LIB/sl7-lock" "$P"
+check "sl7 lock: nate disabled before ours is enabled" bash -c "awk '/disable nate.howdy-lock/{d=NR} /enable qbitnaut.sl7-lock/{e=NR} END{exit !(d && e && d<e)}' '$S/log'"
+check "sl7 lock: shell restarted to verify a cold load" grep -qx restart "$S/log"
+check "sl7 lock: status reports it" bash -c "'$APP' lock status | grep -qx 'sl7-lock=enabled sl7-lock-current=yes' && '$APP' status --json | jq -e '.sl7_lock.state == \"enabled\" and .legacy_lock.state == \"disabled\"'"
+echo '// old' >>"$P/Service.qml"
+check "sl7 lock: login hook only reports an update" bash -c "'$APP' lock auto && grep -q '^// old' '$P/Service.qml' && grep -q 'lock sl7' '$S/notify'"
+check "sl7 lock: way back to stock" "$APP" lock stock
+check "sl7 lock: stock is enabled again" bash -c "[[ ! -e '$S/ours' && ! -e '$S/nate' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/broken"
+: >"$S/log"
+check_not "sl7 lock: a plugin that does not answer fails the install" "$APP" lock sl7
+check "sl7 lock: and the stock lock is restored" bash -c "[[ ! -e '$S/ours' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/ours"
+: >"$S/locked"
+check "sl7 lock: health check leaves a locked session alone" bash -c "'$APP' lock auto && [[ -e '$S/ours' ]]"
+rm -f "$S/locked" "$S/notify"
+alone() { "$APP" lock auto && [[ -e $S/ours ]]; }
+: >"$S/ipc-slow"
+check "health: IPC timing out is inconclusive" alone
+rm -f "$S/ipc-slow"
+: >"$S/shell-down"
+check "health: shell not up, nothing disabled" alone
+check "health: shell not up is logged" bash -c "'$APP' lock auto | grep -q 'did not answer'"
+rm -f "$S/shell-down"
+printf '#!/bin/bash\nexit 2\n' >"$B/omarchy-hyprland-session-locked"
+check "health: lock undetermined, nothing disabled" alone
+printf '#!/bin/bash\nexit 1\n' >"$B/omarchy-hyprland-session-locked"
+printf '#!/bin/bash\necho yes\n' >"$B/loginctl"
+check "health: LockedHint yes, nothing disabled" alone
+printf '#!/bin/bash\necho no\n' >"$B/loginctl"
+check "sl7 lock: health check, dead and unlocked" "$APP" lock auto
+check "sl7 lock: health check restored stock and said so" bash -c "[[ ! -e '$S/ours' ]] && grep -q 'stock Omarchy lock screen is back' '$S/notify'"
+rm -f "$S/broken"
+
+# rescue while locked
+check "sl7 lock: install again" "$APP" lock sl7
+: >"$S/locked"
+: >"$S/log"
+rm -f "$S/pkill"
+check "sl7 lock: way back works while locked" "$APP" lock stock
+check "sl7 lock: a settings window is closed before the switch" grep -q '^before .*omarchy-sl7-lock-settings' "$S/pkill"
+check "sl7 lock: stock is enabled before anything is disabled" bash -c "[[ ! -e '$S/ours' && \$(head -n1 '$S/log') == 'enable omarchy.lock' ]]"
+rm -f "$S/locked"
+
+# a swap that fails keeps the old copy, and the stock lock comes back
+check "sl7 lock: install for the swap test" "$APP" lock sl7
+printf '#!/bin/bash\n[[ ${1:-} == -- && ${2:-} == *.sl7-lock.new ]] && exit 1\nexec %s "$@"\n' "$(PATH=$old_path command -v mv)" >"$B/mv"
+chmod +x "$B/mv"
+echo '// old' >>"$P/Service.qml"
+check_not "sl7 lock: failed swap fails the install" "$APP" lock sl7
+check "sl7 lock: failed swap keeps the previous files" grep -qx '// old' "$P/Service.qml"
+check "sl7 lock: failed swap restores stock" bash -c "[[ ! -e '$S/ours' && ! -e '$SL7_PLUGIN_DIR/.sl7-lock.new' && ! -e '$SL7_PLUGIN_DIR/.sl7-lock.old' ]]"
+rm -f "$B/mv"
+
+# orphan: enabled in shell.json, files gone, nothing answering
+H2=$T/env/orphan
+mkdir -p "$H2/.config/omarchy"
+printf '{"plugins":[{"id":"qbitnaut.sl7-lock"}],"disabledPlugins":["omarchy.lock"],"cloneSourceRestores":["qbitnaut.sl7-lock"]}\n' >"$H2/.config/omarchy/shell.json"
+rm -rf "$P" "$SL7_PLUGIN_DIR/nate.howdy-lock"
+: >"$S/ours"
+: >"$S/broken"
+: >"$S/log"
+check "sl7 lock: health check, plugin files gone" env HOME="$H2" "$APP" lock auto
+check "sl7 lock: orphan healed, stock restored" bash -c "[[ ! -e '$S/ours' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/ours"
+: >"$S/log"
+check "sl7 lock: no files and no reference, nothing done" bash -c "'$APP' lock auto && ! grep -q 'enable omarchy.lock' '$S/log'"
+rm -f "$S/broken" "$S/ours"
+check "sl7 lock: install before remove" "$APP" lock sl7
+check "sl7 lock: remove" "$APP" lock sl7-remove
+check "sl7 lock: plugin directory gone" test ! -e "$P"
+
+# shell.json fallback when the shell cannot make the change
+mkdir -p "$T/env/home/.config/omarchy"
+printf '{"plugins":[{"id":"qbitnaut.sl7-lock"},{"id":"a.b"}],"disabledPlugins":["omarchy.lock","x.y"],"cloneSourceRestores":["qbitnaut.sl7-lock"]}\n' >"$T/env/home/.config/omarchy/shell.json"
+printf '#!/bin/bash\nexit 1\n' >"$B/omarchy-plugin-enable"
+check "sl7 lock: stock falls back to editing shell.json" env HOME="$T/env/home" "$APP" lock stock
+check "sl7 lock: shell.json edited" jq -e '.plugins == [{"id":"a.b"}] and .disabledPlugins == ["x.y"] and .cloneSourceRestores == []' "$T/env/home/.config/omarchy/shell.json"
+check "sl7 lock: shell.json backup kept" test -f "$T/env/home/.config/omarchy/shell.json.sl7-bak"
+for c in install apply update remove; do
+  check_not "cli: lock $c is gone" "$APP" lock "$c"
+done
+# --- a machine still on Howdy Lock (nate.howdy-lock): every starting state -----------------
+printf '#!/bin/bash\necho "enable $1" >>%s/log\ncase $1 in\nqbitnaut.sl7-lock) : >%s/ours ;;\nomarchy.lock) rm -f %s/ours %s/nate; %s/drop-nate ;;\nesac\n' "$S" "$S" "$S" "$S" "$B" >"$B/omarchy-plugin-enable"
+H3=$T/env/legacy
+NATE=$SL7_PLUGIN_DIR/nate.howdy-lock
+J=$H3/.config/omarchy/shell.json
+legacy() { # enabled|disabled, files|nofiles
+  rm -rf "$H3" "$NATE" "$SL7_PLUGIN_DIR/qbitnaut.sl7-lock"
+  rm -f "$S"/{ours,nate,locked,silent,shell-down,log,notify}
+  mkdir -p "$H3/.config/omarchy"
+  if [[ $2 == files ]]; then
+    mkdir -p "$NATE"
+    echo mine >"$NATE/Service.qml"
+  fi
+  if [[ $1 == enabled ]]; then
+    printf '{"plugins":[{"id":"nate.howdy-lock"}],"disabledPlugins":["omarchy.lock"],"cloneSourceRestores":["nate.howdy-lock"]}\n' >"$J"
+    : >"$S/nate"
+  else
+    printf '{"plugins":[]}\n' >"$J"
+  fi
+  : >"$S/log"
+}
+auto() { env HOME="$H3" "$APP" lock auto; }
+untouched() { auto && [[ ! -s $S/log && -e $S/nate && -f $NATE/Service.qml ]] && grep -q nate.howdy-lock "$J"; }
+handed_back() {
+  [[ ! -e $S/nate && ! -e $S/ours && $(head -n1 "$S/log") == 'enable omarchy.lock' ]] &&
+    grep -qx restart "$S/log" &&
+    jq -e '([.plugins[].id] | index("nate.howdy-lock")) == null and ((.disabledPlugins // []) | index("omarchy.lock")) == null' "$J" >/dev/null
+}
+
+legacy enabled files
+check "legacy enabled: status names it" bash -c "HOME='$H3' '$APP' lock status | grep -qx 'legacy-lock=enabled'"
+check "legacy enabled: login hands the lock back" auto
+check "legacy enabled: stock lock in charge after a restart" handed_back
+check "legacy enabled: its directory is kept" grep -qx mine "$NATE/Service.qml"
+check "legacy enabled: user told, with how to delete it" bash -c "grep -q 'lock sl7' '$S/notify' && grep -q 'omarchy plugin remove nate.howdy-lock' '$S/notify'"
+: >"$S/log"
+: >"$S/notify"
+check "legacy enabled: the next login does nothing" bash -c "HOME='$H3' '$APP' lock auto && [[ ! -s '$S/log' && ! -s '$S/notify' ]]"
+
+legacy enabled files
+: >"$S/locked"
+check "legacy locked: left working until a later login" untouched
+rm -f "$S/locked"
+printf '#!/bin/bash\nexit 2\n' >"$B/omarchy-hyprland-session-locked"
+check "legacy lock undetermined: left working" untouched
+printf '#!/bin/bash\nexit 1\n' >"$B/omarchy-hyprland-session-locked"
+: >"$S/shell-down"
+check "legacy, shell not up: left working" untouched
+
+legacy disabled files
+check "legacy disabled: nothing changes" bash -c "HOME='$H3' '$APP' lock auto && [[ ! -s '$S/log' && ! -e '$S/notify' && -f '$NATE/Service.qml' ]]"
+
+legacy enabled nofiles
+check "legacy files gone: login hands the lock back" auto
+check "legacy files gone: shell.json cleared, stock restored" handed_back
+
+legacy enabled files
+: >"$S/silent"
+check_not "legacy, stock does not answer: the hook reports failure" auto
+check "legacy, stock does not answer: user told" grep -q 'omarchy-restart-shell' "$S/notify"
+rm -f "$S/silent"
+
+legacy enabled files
+cp "$B/omarchy-plugin-enable" "$B/enable.ok"
+printf '#!/bin/bash\nexit 1\n' >"$B/omarchy-plugin-enable"
+check "legacy, shell refuses the change: falls back to shell.json" auto
+check "legacy, shell refuses: omarchy.lock no longer disabled" jq -e '.plugins == [] and .disabledPlugins == [] and .cloneSourceRestores == []' "$J"
+mv "$B/enable.ok" "$B/omarchy-plugin-enable"
+
+legacy enabled files
+check "legacy enabled: lock stock takes it over too" env HOME="$H3" "$APP" lock stock
+check "legacy enabled: lock stock keeps the directory" bash -c "[[ ! -e '$S/nate' && -f '$NATE/Service.qml' ]]"
+
+legacy disabled files
+check "sl7 lock beside a disabled Howdy Lock" env HOME="$H3" "$APP" lock sl7
+printf '{"plugins":[{"id":"qbitnaut.sl7-lock"},{"id":"nate.howdy-lock"}]}\n' >"$J"
+: >"$S/log"
+check "legacy leftover entry, ours answering: our lock is left alone" bash -c "HOME='$H3' '$APP' lock auto && [[ ! -s '$S/log' && -e '$S/ours' ]]"
+# the shell is still loading our lock: the first probes find nothing
+echo 3 >"$S/loading"
+: >"$S/log"
+check "legacy leftover entry, ours slow to load: waited for, left alone" bash -c "HOME='$H3' SL7_LOCK_SHELL_MAX=5 '$APP' lock auto && [[ ! -s '$S/log' && -e '$S/ours' && \$(cat '$S/loading') == 0 ]]"
+
+export PATH=$old_path
+unset SL7_LOCK_HEALTH_WAIT SL7_LOCK_SHELL_POLL SL7_LOCK_SHELL_MAX
+
+# --- stock lock drift report ---------------------------------------------------------------
+fresh_env
+mkdir -p "$T/omarchy-path/shell/plugins/lock"
+printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/Service.qml"
+printf 'Item {}\n' >"$T/omarchy-path/shell/plugins/lock/LockView.qml"
+check "lock status: changed stock lock is reported" bash -c "OMARCHY_PATH='$T/omarchy-path' '$APP' lock status | grep -q 'stock-lock=differs from omarchy 4.6.0'"
+check "lock status: missing stock lock is reported" bash -c "OMARCHY_PATH='$T/none' '$APP' lock status | grep -q 'stock-lock=absent'"
+check "stock hashes are 64 hex digits" bash -c "source '$LIB/lock.sh' && [[ \$LOCK_STOCK_SERVICE_SHA256 =~ ^[0-9a-f]{64}\$ && \$LOCK_STOCK_LOCKVIEW_SHA256 =~ ^[0-9a-f]{64}\$ ]]"
 
 printf '\n%s passed, %s failed, %s skipped\n' "$pass" "$fail" "$skip"
 ((fail == 0))

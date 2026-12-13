@@ -47,8 +47,7 @@ What you trust when you install from this project:
     and device trees)
   - Omarchy (`basecamp/omarchy`, `omarchy-iso`, `omarchy-pkgs`), pinned in `upstream.lock`,
     (its qcom-firmware-extract and linux-aarch64-pkgbase-shim PKGBUILDs are built from source)
-  - [nate8199/omarchy-plugin-howdy-face](https://github.com/nate8199/omarchy-plugin-howdy-face)
-    and Howdy (face unlock) and the YuNet / SFace models
+  - Howdy (face unlock) and the YuNet / SFace models
   - libcamera (`git.libcamera.org`, pinned to a commit), iptsd
 - **Not trusted:** the files on the release are only as good as the signature check. The
   ISO contains no Microsoft or Qualcomm firmware; it is extracted on your machine from
