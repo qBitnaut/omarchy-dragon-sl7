@@ -230,13 +230,23 @@ after an Omarchy update broke the clone).
 
 ### Settings
 
-**Lock Screen Settings** in the app launcher (Super+Space) is a window for
-these, or run `omarchy-sl7-lock-settings`. Arrows or `h j k l` move and change,
+**Lock Screen Settings** in the Omarchy menu (Super+Space, under System, or
+type "lock") is a window for these, or run `omarchy-sl7-lock-settings`. Arrows or `h j k l` move and change,
 Enter or Space activates, Escape closes. Changes are saved as you make them, and
 **Preview** shows the lock for six seconds without locking (a click closes it
 sooner). It runs in a quickshell of its own, so a fault in it cannot stop the
 lock from loading, and it does not touch PAM. It applies to this lock screen
 only, installed with `lock sl7`.
+
+The menu row is one of the rows `--menu-install` adds (done at each login,
+unless removed with `--menu-remove`). It is deliberately not an application
+entry: the menu ranks an app named "... Lock ..." above System > Lock. As a menu
+row, a search for "lock" lists it directly below **Lock**, and it is below Lock
+in the System submenu too, at the end: a user menu extension can only append.
+Something else can come between them in a search: an app or own menu entry
+whose name starts with "lock", or, for shorter queries, other matches such as
+Logout for "lo". With a non-English display language, searching the English
+word "lock" lists this row above the translated Lock.
 
 The window edits `~/.config/omarchy/sl7-lock.json`; keys it does not know are
 kept, and a file that is not valid JSON is left alone. All keys are optional,

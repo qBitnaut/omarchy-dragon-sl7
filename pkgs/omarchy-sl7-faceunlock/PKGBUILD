@@ -8,7 +8,7 @@
 
 pkgname=omarchy-sl7-faceunlock
 pkgver=0.1.0
-pkgrel=13
+pkgrel=14
 pkgdesc='Omarchy-styled Face Unlock setup and face manager for the Surface Laptop 7 (howdy-next, IR bridge, PAM, lock screen)'
 arch=('any')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -26,10 +26,9 @@ source=('omarchy-sl7-faceunlock'
         'omarchy-sl7-faceunlock-lock.service'
         'omarchy-sl7-faceunlock.desktop'
         'omarchy-sl7-lock-settings'
-        'omarchy-sl7-lock-settings.desktop'
         'README.md'
         'LICENSE')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   local lib="$pkgdir/usr/lib/sl7-faceunlock"
@@ -54,10 +53,8 @@ package() {
   done
   install -Dm644 "$startdir/lib/sl7-lock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.sl7-lock"
 
-  # Lock Screen Settings, a window apart from the lock
+  # Lock Screen Settings, a window apart from the lock; its menu row is in menu.sh
   install -Dm755 omarchy-sl7-lock-settings "$pkgdir/usr/bin/omarchy-sl7-lock-settings"
-  install -Dm644 omarchy-sl7-lock-settings.desktop \
-    "$pkgdir/usr/share/applications/omarchy-sl7-lock-settings.desktop"
   for f in shell.qml Edit.js; do
     install -Dm644 "$startdir/lib/lock-settings/$f" "$lib/lock-settings/$f"
   done

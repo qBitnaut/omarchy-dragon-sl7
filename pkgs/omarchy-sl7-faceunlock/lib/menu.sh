@@ -24,6 +24,10 @@ menu_rows() {
   printf '%s\n' "$MENU_BEGIN"
   printf '  "setup.security.face": {"icon":"%s","label":"Face Unlock","description":"IR face unlock for sudo, polkit and the lock screen","when":"command -v omarchy-sl7-faceunlock","action":"omarchy-launch-floating-terminal-with-presentation omarchy-sl7-faceunlock"},\n' "$glyph"
   printf '  "remove.security.face": {"icon":"%s","label":"Face Unlock","when":"omarchy-pkg-present howdy-next","action":"omarchy-launch-floating-terminal-with-presentation '"'"'omarchy-sl7-faceunlock --remove'"'"'"},\n' "$glyph"
+  # Lock Screen Settings is a menu row, not a .desktop entry: in a search for
+  # "lock" an app of that name ranks above System > Lock, this row just below.
+  # The glyph (a screen with a lock) is literal: printf \U needs a UTF-8 locale.
+  printf '  "system.lock-settings": {"icon":"󰷛","label":"Lock Screen Settings","when":"command -v omarchy-sl7-lock-settings","action":"omarchy-sl7-lock-settings"},\n'
   printf '%s\n' "$MENU_END"
 }
 
@@ -35,7 +39,7 @@ jsonc_valid() {
 
 menu_has_ids() {
   sed -E '/^[[:space:]]*\/\/.*$/d' | sed -zE 's/,([[:space:]]*[]}])/\1/g' |
-    jq -e 'has("setup.security.face") and has("remove.security.face")' >/dev/null 2>&1
+    jq -e 'has("setup.security.face") and has("remove.security.face") and has("system.lock-settings")' >/dev/null 2>&1
 }
 
 # stdin = file, stdout = file without our block.

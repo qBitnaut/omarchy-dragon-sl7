@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Lock Screen Settings
-Comment=Clock, battery, picture, background and password box of the SL7 lock screen
-Exec=omarchy-sl7-lock-settings
-Icon=system-lock-screen
-Terminal=false
-Categories=Settings;
-Keywords=lock;screen;blur;wallpaper;

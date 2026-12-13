@@ -2,14 +2,14 @@
 # Compatibility check of the SL7 lock plugin (lib/sl7-lock) against an Omarchy
 # checkout. Usage: tests/sl7-lock-compat.sh <omarchy-checkout>
 #
-# Static only: greps the checkout (shell/ and bin/) for what the plugin depends
-# on. Nothing is installed or run. Exit 1 when a dependency is missing; drift of
-# the stock lock files it was cloned from only warns.
+# Mostly static: greps the checkout for what the plugin depends on; only the menu
+# model, a pure JS library, is run (in node). Nothing is installed. Exit 1 when a
+# dependency is missing; drift of the stock lock files it was cloned from only warns.
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CK=${1:-}
 if [[ -z $CK || ! -d $CK/shell || ! -d $CK/bin ]]; then
-  printf 'usage: %s <omarchy-checkout (with shell/ and bin/)>\n' "$0" >&2
+  printf 'usage: %s <omarchy-checkout (with shell/, bin/ and default/)>\n' "$0" >&2
   exit 2
 fi
 CK=$(cd "$CK" && pwd)
@@ -119,6 +119,44 @@ for h in omarchy-menu-file omarchy-menu-select; do
   check "helper binary bin/$h (picture picker)" test -x "$CK/bin/$h"
 done
 check_not "picture picker needs no python" grep -q 'python' "$CK/bin/omarchy-menu-file" "$CK/bin/omarchy-menu-select"
+
+# --- menu position --------------------------------------------------------------------
+# Runs Omarchy's own menu model: the settings row must rank below System > Lock,
+# and directly below it for "lock".
+if command -v node >/dev/null; then
+  rows=$(mktemp)
+  # shellcheck source=../lib/menu.sh
+  (source "$ROOT/lib/menu.sh" && { echo '{'; menu_rows; echo '}'; }) >"$rows"
+  check "menu: search order around System > Lock" node - "$SH/plugins/menu/MenuModel.js" \
+    "$CK/default/omarchy/omarchy-menu.jsonc" "$rows" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const [model, defaults, rows] = process.argv.slice(2).map(f => fs.readFileSync(f, 'utf8'))
+const M = new Function(model.replace(/^\.pragma library$/m, '') +
+  '\nreturn { parseMenuJsonc, mergeMenuSources, mergeAppRows, matchesQuery, searchScore, pathFor }')()
+let menu = M.mergeMenuSources(M.parseMenuJsonc(defaults), M.parseMenuJsonc(rows))
+menu = M.mergeAppRows(menu.items, menu.itemOrder, [{ id: 'apps.face', parent: 'apps', kind: 'app',
+  label: 'Face Unlock', aliases: [], description: '' }])
+const search = q => menu.itemOrder.map(id => menu.items[id])
+  .filter(e => M.matchesQuery(e, q, true))
+  .map(e => ({ id: e.id, score: M.searchScore(menu.items, e, q), path: M.pathFor(menu.items, e.id) }))
+  .sort((a, b) => a.score !== b.score ? a.score - b.score : a.path.localeCompare(b.path))
+  .map(r => r.id)
+for (const q of ['l', 'lo', 'loc', 'lock']) {
+  const found = search(q)
+  const lock = found.indexOf('system.lock'), ours = found.indexOf('system.lock-settings')
+  assert(lock >= 0 && ours > lock, q + ': ' + found)
+  if (q === 'lock') assert.strictEqual(ours, lock + 1, q + ': ' + found)
+}
+const system = menu.itemOrder.filter(id => menu.items[id].parent === 'system')
+assert(system.indexOf('system.lock-settings') > system.indexOf('system.lock'))
+JS
+  rm -f "$rows"
+  check "menu: user extension is read" grep -q 'extensions/omarchy-menu.jsonc' "$SH/plugins/menu/Menu.qml"
+  check "menu: search sorts by score" grep -q 'if (a.score !== b.score) return a.score - b.score' "$SH/plugins/menu/Menu.qml"
+else
+  warn_ "no node: menu search order not checked"
+fi
 
 # --- shell host ---------------------------------------------------------------------
 check "plugin shell API has serviceFor()" grep -Eq 'function +serviceFor\(' "$SH/services/PluginShellApi.qml"

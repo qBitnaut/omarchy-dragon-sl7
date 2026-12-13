@@ -305,6 +305,7 @@ JSONC
 cp "$SL7_MENU_FILE" "$T/menu.orig"
 check "menu install" "$APP" --menu-install
 check "menu valid after install" bash -c "sed -E '/^[[:space:]]*\/\/.*\$/d' '$SL7_MENU_FILE' | sed -zE 's/,([[:space:]]*[]}])/\1/g' | jq -e 'has(\"setup.security.face\") and has(\"remove.security.face\") and has(\"personal.notes\")'"
+check "menu: lock settings row under System" bash -c "sed -E '/^[[:space:]]*\/\/.*\$/d' '$SL7_MENU_FILE' | sed -zE 's/,([[:space:]]*[]}])/\1/g' | jq -e '.\"system.lock-settings\" | .label == \"Lock Screen Settings\" and .action == \"omarchy-sl7-lock-settings\" and (.icon | length) == 1'"
 check "menu backup created" bash -c "ls '$SL7_MENU_FILE'.bak.*"
 cp "$SL7_MENU_FILE" "$T/menu.once"
 check "menu install idempotent" "$APP" --menu-install
@@ -449,6 +450,7 @@ check "lock settings: opens again" lockwin
 rm -rf "$W/omarchy/shell/Ui" "$W/args"
 check_not "lock settings: fails without Omarchy" lockwin
 check_not "lock settings: nothing started then" test -e "$W/args"
+check_not "lock settings: no app entry to outrank Lock" bash -c "ls '$ROOT'/*lock-settings*.desktop"
 check "lock settings: the lock plugin does not include the window" bash -c "! grep -rq 'lock-settings' '$LIB/sl7-lock'"
 
 # --- SL7 lock plugin: install, way back and health check (stubbed omarchy commands) ----------
