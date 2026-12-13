@@ -8,13 +8,13 @@
 
 pkgname=omarchy-sl7-faceunlock
 pkgver=0.1.0
-pkgrel=14
+pkgrel=15
 pkgdesc='Omarchy-styled Face Unlock setup and face manager for the Surface Laptop 7 (howdy-next, IR bridge, PAM, lock screen)'
 arch=('any')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 license=('MIT')
 depends=('bash' 'howdy-next' 'sl7-ir-bridge>=0.1.0-2' 'gum' 'jq' 'sudo' 'systemd' 'pam'
-         'gawk' 'sed' 'grep' 'diffutils' 'coreutils' 'util-linux' 'patch' 'git')
+         'gawk' 'sed' 'grep' 'diffutils' 'coreutils' 'util-linux')
 optdepends=('omarchy: the floating terminal launcher, menu and plugin manager'
             'v4l-utils: the one-frame camera check in the wizard'
             'pamtester: authenticate against omarchy-lock-face from the Test menu')
@@ -40,13 +40,6 @@ package() {
   done
   install -Dm755 "$startdir/lib/root-helper" "$lib/root-helper"
   install -Dm755 "$startdir/lib/lid-closed" "$lib/lid-closed"
-  install -Dm644 "$startdir/lib/lock-patch/howdy-lock-pam.patch" "$lib/lock-patch/howdy-lock-pam.patch"
-  install -Dm644 "$startdir/lib/lock-patch/howdy-lock-state-sync.patch" "$lib/lock-patch/howdy-lock-state-sync.patch"
-  install -Dm644 "$startdir/lib/lock-patch/howdy-lock-upstream-4.0.6.patch" "$lib/lock-patch/howdy-lock-upstream-4.0.6.patch"
-  install -Dm644 "$startdir/lib/lock-patch/howdy-lock-view-4.0.6.patch" "$lib/lock-patch/howdy-lock-view-4.0.6.patch"
-  install -Dm644 "$startdir/lib/lock-patch/howdy-lock-wake-4.6.patch" "$lib/lock-patch/howdy-lock-wake-4.6.patch"
-  install -Dm644 "$startdir/lib/lock-patch/LICENSE.nate8199" "$lib/lock-patch/LICENSE.nate8199"
-
   # qbitnaut.sl7-lock, copied into the user's plugin directory by `lock sl7`
   for f in "$startdir"/lib/sl7-lock/*; do
     install -Dm644 "$f" "$lib/sl7-lock/${f##*/}"
@@ -67,6 +60,5 @@ package() {
     "$pkgdir/usr/share/applications/omarchy-sl7-faceunlock.desktop"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$startdir/lib/lock-patch/LICENSE.nate8199" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.nate8199"
   install -dm755 "$pkgdir/var/lib/sl7-faceunlock"
 }

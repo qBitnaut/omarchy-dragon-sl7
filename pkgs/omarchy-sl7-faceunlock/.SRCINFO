@@ -1,7 +1,7 @@
 pkgbase = omarchy-sl7-faceunlock
 	pkgdesc = Omarchy-styled Face Unlock setup and face manager for the Surface Laptop 7 (howdy-next, IR bridge, PAM, lock screen)
 	pkgver = 0.1.0
-	pkgrel = 14
+	pkgrel = 15
 	url = https://github.com/qBitnaut/omarchy-dragon-sl7
 	install = omarchy-sl7-faceunlock.install
 	arch = any
@@ -20,8 +20,6 @@ pkgbase = omarchy-sl7-faceunlock
 	depends = diffutils
 	depends = coreutils
 	depends = util-linux
-	depends = patch
-	depends = git
 	optdepends = omarchy: the floating terminal launcher, menu and plugin manager
 	optdepends = v4l-utils: the one-frame camera check in the wizard
 	optdepends = pamtester: authenticate against omarchy-lock-face from the Test menu

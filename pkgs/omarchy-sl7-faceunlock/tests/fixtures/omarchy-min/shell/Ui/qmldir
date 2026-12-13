@@ -1,4 +1,0 @@
-module qs.Ui
-
-BorderSurface 1.0 BorderSurface.qml
-Button 1.0 Button.qml

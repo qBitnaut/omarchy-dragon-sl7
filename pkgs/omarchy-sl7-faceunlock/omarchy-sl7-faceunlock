@@ -56,10 +56,8 @@ omarchy-sl7-faceunlock [--dry-run] [COMMAND]
                                 password field, blurred desktop, clock) and verify it
   lock stock                    back to Omarchy's own lock screen
   lock sl7-remove               back to stock and delete the SL7 lock plugin
-  lock install|apply|update|remove|status
-                                Howdy Lock; apply = restore upstream, re-apply every
-                                overlay patch
-  lock auto                     login hook: health check, re-apply changed patches
+  lock status                   state of the SL7 lock, and of an old Howdy Lock
+  lock auto                     login hook: retire the old Howdy Lock, health check
   --off                         emergency off: howdy disable 1 + remove every PAM line
   --remove                      interactive removal
   --menu-install [--auto]       add the Omarchy menu rows (per user)
@@ -143,11 +141,7 @@ main() {
     sl7) sl7lock_install ;;
     stock) sl7lock_stock ;;
     sl7-remove) sl7lock_remove ;;
-    install) lock_install ;;
-    apply) lock_reapply ;;
-    update) lock_update ;;
-    remove) lock_remove ;;
-    auto) lock_auto_reapply ;;
+    auto) lock_auto ;;
     status) lock_status ;;
     *) usage >&2; exit 2 ;;
     esac

@@ -8,10 +8,10 @@ that `sl7-ir-bridge` exposes at `/dev/v4l/by-id/sl7-ir-camera`, manages
 enrolled faces, and edits the PAM stacks for sudo, polkit and the lock screen
 with backups, markers and rollback.
 
-MIT licensed. Two lock screens are supported: the package's own
-`qbitnaut.sl7-lock` (below) and Howdy Lock. The Howdy Lock overlay is a patch against nate8199's
-`nate.howdy-lock` plugin (MIT); its license text ships in
-`/usr/share/licenses/omarchy-sl7-faceunlock/LICENSE.nate8199`.
+MIT licensed. The package ships one lock screen, `qbitnaut.sl7-lock`
+([below](#sl7-lock-screen)). Its face unlock flow is ported from nate8199's Howdy
+Lock (MIT); the notices ship in
+`/usr/share/licenses/omarchy-sl7-faceunlock/LICENSE.sl7-lock`.
 
 ## Start it
 
@@ -33,7 +33,7 @@ The app uses the active Omarchy theme's gum colours.
   attention, red broken): howdy-next installed, bridge service, camera
   reachable by your user (the lock screen runs PAM as you, so the loopback
   node must be openable by the logged-in user), enrolled faces, which stacks
-  are on (sudo, polkit, lock), lock plugin state, lid, and
+  are on (sudo, polkit, lock), lock screen plugin state, lid, and
   the IR emitter (`on` while the bridge streams, `off` if `IR_EMITTER=off`
   is set in `/etc/sl7-ir-bridge.conf`, `not yet available` without the bridge).
   A red "IR bridge is stuck" line appears when the bridge has been unable to start
@@ -61,8 +61,7 @@ omarchy-sl7-faceunlock faces add LABEL | remove ID | clear
 omarchy-sl7-faceunlock auth status [--json]
 omarchy-sl7-faceunlock auth enable lock | sudo|polkit --accept-risk
 omarchy-sl7-faceunlock auth disable sudo|polkit|lock|all
-omarchy-sl7-faceunlock lock sl7|stock|sl7-remove
-omarchy-sl7-faceunlock lock install|apply|update|remove|status|auto
+omarchy-sl7-faceunlock lock sl7|stock|sl7-remove|status|auto
 omarchy-sl7-faceunlock --off
 omarchy-sl7-faceunlock --menu-install [--auto] | --menu-remove
 omarchy-sl7-faceunlock --dry-run ...
@@ -220,13 +219,30 @@ omarchy-shell lock preview              # look at it without locking; click to c
 omarchy-shell lock previewTimed 6       # the same, closing by itself
 ```
 
-`lock sl7` disables `nate.howdy-lock` if it is on, copies the plugin to
+`lock sl7` copies the plugin to
 `~/.config/omarchy/plugins/qbitnaut.sl7-lock`, enables it, restarts the shell
 and waits for the plugin to answer `lock status`. If it does not, the stock lock
 is restored. A package upgrade does not change the installed copy: the login hook
-says an update is waiting, and `lock sl7` applies it. The login hook also
-restores the stock lock when the lock IPC is dead while unlocked (for example
-after an Omarchy update broke the clone).
+says an update is waiting, and `lock sl7` applies it.
+
+### Login health check
+
+The user unit `omarchy-sl7-faceunlock-lock.service` (enabled globally, runs at
+login after `graphical-session.target`) runs `omarchy-sl7-faceunlock lock auto`,
+so that a plugin an Omarchy update broke does not leave the machine without a
+lock screen. It waits for the shell (`omarchy-shell shell ping`, up to 90 s),
+then probes `lock status` three times, 10 s apart. Only the answers
+`Target not found.` or `Function not found.` count as dead; a timeout or a shell
+that is not ready changes nothing. If all three probes are dead and the session
+is certainly not locked (`omarchy-hyprland-session-locked` exits 1; 0 or 2 means
+locked or undetermined; logind `LockedHint` is a second signal), it restores the
+stock lock and notifies you. It never acts while locked and never touches
+Omarchy's own files. Its output is in
+`journalctl --user -u omarchy-sl7-faceunlock-lock.service`.
+
+`lock status` also reports `stock-lock=`: whether Omarchy's own `omarchy.lock`
+files still match the 4.6.0 hashes (informational: a difference means the stock
+lock changed since).
 
 ### Settings
 
@@ -298,156 +314,27 @@ After `pacman -R omarchy-sl7-faceunlock` the copied plugin stays; remove it with
 `omarchy plugin enable omarchy.lock` and delete its directory.
 
 Compatibility with a new Omarchy:
-`tests/sl7-lock-compat.sh <omarchy-checkout>` (static, CI runs it).
+`tests/sl7-lock-compat.sh <omarchy-checkout>` (static; CI runs it blocking
+against `v4.6.0` and the latest `v4.6.x` tag, and weekly, advisory only, against
+the `omarchy-dev` pin and `quattro`).
 
-## Howdy Lock
+## Upgrading from Howdy Lock
 
-Lock screen menu > Install and enable runs
-`omarchy plugin add https://github.com/nate8199/omarchy-plugin-howdy-face.git`
-(pinned at commit `e5e5402`, nate.howdy-lock 1.1.1, MIT), applies
-the overlay patches (below), and only then enables the plugin. The first patch,
-`lock-patch/howdy-lock-pam.patch`, replaces the one call that ran `python3 /usr/lib/howdy/compare.py` as the user
-with a `PamContext` on `omarchy-lock-face`, and changes the "is it set up"
-check to the PAM file plus a root-owned marker
-(`/var/lib/sl7-faceunlock/enrolled-<user>`), because the models are root-only.
-The "Unlock with face" button (camera only when pressed), the attempt cap of
-five and everything else are nate8199's. Do not run the plugin's `setup.sh`: it
-installs howdy-git and python-dlib.
+Releases up to `0.1.0-14` could instead install nate8199's Howdy Lock plugin
+(`nate.howdy-lock`) and patch it. That path is gone: nothing patches or watches
+the plugin any more. At the next login `lock auto` finds a machine where it is
+still enabled and switches back to Omarchy's own lock screen (stock first, then
+the plugin is disabled, then the shell is restarted and `lock status` checked),
+and tells you. Face unlock at the lock screen is then off until you run
+`omarchy-sl7-faceunlock lock sl7`. The `omarchy-lock-face` PAM service is kept.
 
-The overlay is an ordered list of patches, each naming the file it edits
-(`Service.qml` or `LockView.qml`) and leaving its own marker there. `lock apply`
-restores nate8199's files, tries every patch on a scratch copy of both files
-(pristine checksums, dry run, marker check), swaps the results in atomically and
-keeps `Service.qml.sl7-orig` and `LockView.qml.sl7-orig` as the backups. If any
-patch no longer applies the app says so, leaves the files untouched and disables
-the plugin so the stock lock screen returns. `lock status` reports each patch.
-
-### The stale lock state (quickshell 0.3.2)
-
-Since quickshell 0.3.2 (commit afb2c27, "wayland/lock: guard against reentrancy
-during surface creation") a local unlock no longer emits
-`WlSessionLock.lockStateChanged`. The lock service computes
-`locked: lockRequested || sessionLock.locked || sessionLock.secure` and only
-re-evaluates it on that signal, so `locked` stays true after every unlock: the
-next `omarchy-shell lock lock` answers `ok` without locking, the suspend lock
-is skipped and `isLocked()` makes the idle screensaver gate misbehave. It is
-tracked upstream as
-[omacom/omarchy#14588](https://github.com/omacom/omarchy/issues/14588) (fix
-proposed in PR #14591, which is incomplete) and in quickshell as
-quickshell-mirror/quickshell#1230. The stock lock cannot be patched from here,
-and the running lock on this machine is the patched clone of `nate.howdy-lock`,
-so the second patch, `lock-patch/howdy-lock-state-sync.patch`, fixes it in the
-clone, in the spirit of justcarlson's patch on #14588: `locked` reads a plain
-`sessionLockHeld` mirror, refreshed from `onLockStateChanged`, right after
-`finishUnlock()` and after `secure` changes. The mirror is only set once the
-lock is really held, so a failed acquisition cannot latch it. The IPC `lock()`,
-`isLocked()` and `status()` decide on the live object through
-`currentlyLocked()` (see the next section) and log `lock-state-drift` when the
-cache was wrong; `status` keeps the live `sessionLocked` and adds
-`lockedCached`. Drop the patch when the fixed quickshell and Omarchy are in.
-
-### Following upstream 4.0.6
-
-nate8199's clone was forked from `omarchy.lock` before Omarchy 4.0.6, so two
-more patches bring it level with the stock lock screen, and the plugin now
-follows upstream 4.0.6 lock-state logic:
-
-- `lock-patch/howdy-lock-upstream-4.0.6.patch` (`Service.qml`): the
-  stranded-lock check through `omarchy-hyprland-session-lock-stranded`
-  (omacom/omarchy#15020), `currentlyLocked()` at every place a decision is made
-  (#14978; it replaces the `freshLocked()` of the state-sync patch), and the
-  `Commons` import alias (#14553).
-- `lock-patch/howdy-lock-view-4.0.6.patch` (`LockView.qml`): `Commons.Color`
-  instead of the bare `Color` singleton (needed for Qt 6.12),
-  a plain-text status line, and the key auto-repeat guard (#7806), kept ahead of
-  the fork's Escape-cancels-face branch.
-
-These two patches are the ones that depend on the 4.0.6 shell (the stranded-lock
-helper and the `Commons` alias).
-
-### Following upstream 4.6
-
-- `lock-patch/howdy-lock-wake-4.6.patch` (`Service.qml`): a `wake()` function on
-  the `lock` IPC target. Since Omarchy 4.6 (omacom/omarchy#21163) opening the lid
-  runs `omarchy-system-lid-open`, which calls `omarchy-shell lock wake` and only
-  falls back to a bare `omarchy-system-wake` when the answer is not `ok`. The
-  clone had no `wake()`, so the fallback lit the panel but the lock's blank
-  timer never re-armed. With the patch the lock runs its own wake: the panel
-  lights and blanks again after the usual run-up, as with the stock lock.
-
-### Compatibility with Omarchy 4.6 and parity gaps
-
-The overlay is certified against Omarchy 4.6.0 stable (the release the Surface
-Laptop 7 runs) and checked against edge (the `omarchy-dev` pin of the ISO
-pipeline and the head of `quattro`).
-`tests/omarchy-compat.sh <omarchy-checkout>` applies the five patches to
-nate8199's clone at `e5e5402` in a scratch directory and verifies what the
-patched QML and shell code depend on: the `Commons` and `Ui` exports, the
-`Color.lock.*` tokens, the `Border.surfaceSpec` signature, the `Button` and
-`BorderSurface` properties, the helper binaries, the `omarchy-shell` `qs ipc`
-fallback and its `Target not found.` mapping, the `clonedFrom` capability
-inheritance and `addDisabled` in `PluginRegistry.qml`, and that the stock lock
-manifest declares `authentication`. A stock lock whose hashes differ from
-`LOCK_STOCK_*` only warns. CI runs it blocking against `v4.6.0` and the latest
-`v4.6.x` tag, and weekly, advisory only, against the dev pin and `quattro`.
-
-The clone is nate8199's fork of the stock lock screen, not the stock lock, and
-it is behind it in a few places. Known parity gaps (the stock lock has these,
-the clone does not):
-
-- Fingerprint pacing.
-- Video wallpaper.
-- Translations and right-to-left layout.
-- The 15 s blank timer after wake.
-- The stock lock's own idle monitor (4.6), which blanks a lock lit by a bound
-  key such as volume.
-- The wrong-password shake and the shared desktop wallpaper cache (4.6).
-- The IPC fast path: calls to the stock lock go through the shell socket
-  (~5 ms), calls to the clone through `qs ipc` (~45 ms).
-- Focus restore after a VT switch
-  ([omacom/omarchy#17277](https://github.com/omacom/omarchy/issues/17277)): after
-  coming back from a TTY the password field may not have focus; click the field.
-
-The login hook (`lock auto`) also runs a health check. It first waits for the shell
-(`omarchy-shell shell ping`, up to 90 s) and for the plugin scan to finish, then probes
-`lock status` three times, 10 s apart. Only the answers `Target not found.` or `Function not found.`
-count as dead; a timeout or a shell that is not ready is inconclusive and changes nothing.
-If all three probes are dead and the session is not locked (`omarchy-hyprland-session-locked`
-exits 1; exit 0 or 2 means locked or undetermined and it leaves things alone; logind `LockedHint`
-is a secondary signal), it disables the plugin and notifies you: the stock lock screen is back,
-or, if the disable did not take, how to disable it by hand. Every early return writes a line to
-`journalctl --user -u omarchy-sl7-faceunlock-lock.service`. It never acts while the session is
-locked. `lock status` also reports `stock-lock=`: whether Omarchy's own
-`omarchy.lock` files still match the 4.6.0 hashes (informational: a difference means the
-stock lock changed and the overlay should be rechecked with `tests/omarchy-compat.sh`).
-
-After the package is installed or upgraded, on each Surface Laptop 7, while the
-screen is unlocked:
-
-1. `omarchy-sl7-faceunlock lock apply && omarchy-restart-shell`
-2. Check the shell journal for QML errors from the plugin, for example
-   `journalctl --user -b | grep -i 'nate.howdy-lock'`; there must be no
-   `TypeError` lines.
-3. Lock and unlock once, then `omarchy-shell lock status` must report
-   `"locked":false`.
-
-### Upgrades
-
-The overlay sits in your home directory, so the package cannot refresh it. The
-user unit `omarchy-sl7-faceunlock-lock.service` (enabled globally, runs at login
-after `graphical-session.target`) runs `omarchy-sl7-faceunlock lock auto`: when
-the shipped patches differ from the set last applied (a hash kept in
-`~/.local/state/omarchy-sl7-faceunlock/lock-patchset`) it runs `lock apply`,
-then `omarchy-shell -q shell rescanPlugins` and a notification asking for
-`omarchy-restart-shell`. It does nothing while the screen is locked (or the
-shell does not answer), and it never touches Omarchy's own files. By hand, while
-unlocked:
-
-```
-omarchy-sl7-faceunlock lock apply
-omarchy-restart-shell
-omarchy-shell lock status   # after a lock and unlock: "locked":false
-```
+- It acts only while the session is certainly unlocked and the shell answers.
+  Otherwise Howdy Lock keeps running as it was and the next login tries again.
+- To do it now, without logging out: `omarchy-sl7-faceunlock lock stock` or
+  `lock sl7`.
+- A disabled Howdy Lock is left exactly as it is.
+- The plugin directory `~/.config/omarchy/plugins/nate.howdy-lock` is never
+  deleted by the package. Delete it with `omarchy plugin remove nate.howdy-lock`.
 
 ## Safety notes
 
@@ -487,24 +374,25 @@ In order of preference:
 
 `pacman -R omarchy-sl7-faceunlock` runs the same restore from its
 `pre_remove` scriptlet. Per-user leftovers it cannot reach: the menu rows
-(`omarchy-sl7-faceunlock --menu-remove`, run first) and the lock plugin
-(`omarchy plugin remove nate.howdy-lock`).
+(`omarchy-sl7-faceunlock --menu-remove`, run first), the SL7 lock plugin
+(see [Getting back to the stock lock](#getting-back-to-the-stock-lock)) and, if
+it was ever installed, Howdy Lock (`omarchy plugin remove nate.howdy-lock`).
 
 ### Locked out by the lock screen
 
 UNVERIFIED: this runbook is inferred from the Omarchy commands and has not been
 run on a locked-out machine. Read it before you need it.
 
-The password path always works, even when the face button or the camera does
-not: type your password in the field (click it first if it has no focus, see
-the VT-switch gap above). If the lock screen itself is broken (blank,
-unresponsive, no field), get to a shell on another VT (Ctrl+Alt+F3) or over
-SSH, log in as your user, and:
+The password path always works, even when the face icon or the camera does
+not: type your password in the field (click it first if it has no focus, which
+can happen after switching back from a TTY:
+[omacom/omarchy#17277](https://github.com/omacom/omarchy/issues/17277)). If the
+lock screen itself is broken (blank, unresponsive, no field), get to a shell on
+another VT (Ctrl+Alt+F3) or over SSH, log in as your user, and:
 
 1. Switch back to the stock lock screen:
    ```
-   omarchy plugin disable nate.howdy-lock
-   omarchy-restart-shell
+   omarchy plugin enable omarchy.lock
    ```
 2. If the shell does not come back, kill the shell and restart it:
    ```
@@ -523,12 +411,8 @@ simply a second VT) before you test a new lock screen.
 fixture copies in a temp directory: the PAM editors (idempotence, exact
 restore, foreign lines, rollback, dry run), the JSONC menu merge, the CSV
 parsing of `howdy list --plain`, argument validation of the root helper, the
-CLI end to end with a fake `howdy`, and the lock overlay against a clone of
-the plugin at `e5e5402` (set `SL7_TEST_NATE_REPO` to use a local clone, and
-`SL7_REQUIRE_LOCK_TESTS=1`, as CI does, to count a skipped lock block as a
-failure). Its lock block also proves `tests/omarchy-compat.sh` against the
-fixture checkout in `tests/fixtures/omarchy-min`: it passes there and fails
-when a token such as `Color.lock.borderError` is removed.
+CLI end to end with a fake `howdy`, and the lock screen's install, way back,
+health check and Howdy Lock hand-back against stubbed Omarchy commands.
 Hooks: `SL7_PAM_DIR`, `SL7_VENDOR_PAM_DIR`, `SL7_STATE_DIR`, `SL7_PAM_MODULE`,
 `SL7_FAILLOCK_MODULE`, `SL7_BRIDGE_FOREIGN_FILE`, `SL7_LID_GATE`, `SL7_LID_STATE`, `SL7_CAMERA`, `SL7_SYSFS_ROOT`, `SL7_BUSCTL`, `SL7_BUSCTL_TIMEOUT`, `SL7_HOWDY_BIN`, `SL7_HOWDY_CONFIG`,
 `SL7_MENU_FILE`, `SL7_PLUGIN_DIR`, `SL7_ASSUME_ROOT=1`, `SL7_NO_SYSTEMCTL=1`.
