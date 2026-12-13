@@ -62,7 +62,7 @@ H=$LIB/root-helper
 # --- static ---------------------------------------------------------------------
 check "no trailing whitespace" bash -c "! grep -rIn '[[:space:]]\$' '$ROOT' --exclude-dir=.git"
 if command -v shellcheck >/dev/null; then
-  check "shellcheck -S warning" shellcheck -S warning -x "$APP" "$LIB"/*.sh "$H" "$LIB/lid-closed" "$ROOT/tests/run-tests.sh" "$ROOT/tests/fake-howdy"
+  check "shellcheck -S warning" shellcheck -S warning -x "$APP" "$LIB"/*.sh "$H" "$LIB/lid-closed" "$ROOT/omarchy-sl7-lock-settings" "$ROOT/tests/run-tests.sh" "$ROOT/tests/fake-howdy"
 fi
 
 # --- lid gate -------------------------------------------------------------------
@@ -325,16 +325,68 @@ if command -v node >/dev/null; then
 const fs = require('fs')
 const assert = require('assert')
 const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library$/m, '')
-const { parse, defaults } = new Function(src + '\nreturn { parse, defaults }')()
+const { parse, defaults, effectiveDim, pictureUrl } = new Function(src + '\nreturn { parse, defaults, effectiveDim, pictureUrl }')()
 const d = defaults()
-assert.deepStrictEqual(d, { clock: true, date: true, background: 'desktop' })
+assert.deepStrictEqual(d, { clock: true, date: true, background: 'desktop', battery: false, user: false,
+  userName: '', picture: '', passwordStyle: 'theme', blur: 100, dim: null })
 for (const bad of ['', undefined, '{', '[]', 'null', '3', '"x"', '{"clock":"no","date":0,"background":"web"}'])
   assert.deepStrictEqual(parse(bad), d)
 assert.deepStrictEqual(parse('{"clock":false,"background":"wallpaper","other":1}'),
-  { clock: false, date: true, background: 'wallpaper' })
-assert.deepStrictEqual(parse('{"date":false}'), { clock: true, date: false, background: 'desktop' })
+  { ...d, clock: false, background: 'wallpaper' })
+assert.deepStrictEqual(parse('{"date":false}'), { ...d, date: false })
+assert.deepStrictEqual(parse('{"battery":1,"user":"yes","userName":5,"picture":[],"passwordStyle":"x","blur":"0","dim":"0"}'), d)
+assert.deepStrictEqual(parse('{"battery":true,"user":true,"userName":"A","picture":"~/a.png","passwordStyle":"pill","blur":0,"dim":500}'),
+  { ...d, battery: true, user: true, userName: 'A', picture: '~/a.png', passwordStyle: 'pill', blur: 50, dim: 90 })
+assert.strictEqual(parse('{"blur":1e999}').blur, 100)
+assert.strictEqual(parse(JSON.stringify({ userName: 'x'.repeat(500) })).userName.length, 64)
+assert.strictEqual(effectiveDim(d), 45)
+assert.strictEqual(effectiveDim(parse('{"dim":0}')), 20)
+assert.strictEqual(effectiveDim(parse('{"background":"wallpaper"}')), 0)
+assert.strictEqual(effectiveDim(parse('{"background":"wallpaper","dim":0}')), 0)
+assert.strictEqual(pictureUrl('~/My Pictures/a#1.PNG', '/home/t'), 'file:///home/t/My%20Pictures/a%231.PNG')
+for (const bad of ['', 'a.png', 'http://x/a.png', '/etc/passwd', '/dev/zero.png', '/proc/x.png', '/a/\ud800.png'])
+  assert.strictEqual(pictureUrl(bad, '/home/t'), '')
 JS
   check "sl7 lock settings: defaults, overrides and invalid input" node "$T/settings-test.js" "$LIB/sl7-lock/SettingsModel.js"
+  # the floors the lock itself applies, whatever reaches the view
+  cat >"$T/floor-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const qml = fs.readFileSync(process.argv[2], 'utf8')
+const expr = name => {
+  const m = qml.match(new RegExp('^  readonly property \\w+ ' + name + ': (.+)$', 'm'))
+  assert(m, name)
+  return m[1]
+}
+const view = new Function('backdropBlur', 'backdropDim',
+  'const blurScale = ' + expr('blurScale') + '; const dimChosen = ' + expr('dimChosen') +
+  '; const desktopDim = ' + expr('desktopDim') + '; return { blurScale, desktopDim }')
+for (const blur of [-1e9, -1, 0, 0.1, 1, 99, NaN, Infinity, undefined])
+  for (const dim of [-1e9, -1, 0, 0.1, 0.45, 99, NaN, Infinity, undefined]) {
+    const v = view(blur, dim)
+    assert(v.blurScale >= 0.5 && v.blurScale <= 1.5, 'blur ' + blur)
+    assert(v.desktopDim >= 0.2 && v.desktopDim <= 0.9, 'dim ' + dim)
+  }
+assert.deepStrictEqual(view(1, -1), { blurScale: 1, desktopDim: 0.45 })
+assert(/^      blurMultiplier: 1\.5 \* root\.blurScale$/m.test(qml))
+assert(/opacity: backdrop\.status === Image\.Ready \? root\.desktopDim : root\.wallpaperDim/.test(qml))
+JS
+  check "sl7 lock: blur and dim floors in the view" node "$T/floor-test.js" "$LIB/sl7-lock/LockView.qml"
+  check "sl7 lock: capture size is not a setting" grep -q 'readonly property int downscale: 12' "$LIB/sl7-lock/Backdrop.qml"
+  cat >"$T/edit-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library$/m, '')
+const { update, reset } = new Function(src + '\nreturn { update, reset }')()
+assert.deepStrictEqual(JSON.parse(update('', 'clock', false)), { clock: false })
+assert.deepStrictEqual(JSON.parse(update('{"mine":{"a":[1]},"clock":true}', 'clock', false)), { mine: { a: [1] }, clock: false })
+assert.deepStrictEqual(JSON.parse(reset('{"mine":1,"clock":false,"dim":3}', ['clock', 'dim'])), { mine: 1 })
+for (const bad of ['{', '[]', 'null', '"x"', '3']) {
+  assert.strictEqual(update(bad, 'clock', false), null)
+  assert.strictEqual(reset(bad, ['clock']), null)
+}
+JS
+  check "lock settings window: edits keep unknown keys and spare invalid files" node "$T/edit-test.js" "$LIB/lock-settings/Edit.js"
   cat >"$T/face-test.js" <<'JS'
 const fs = require('fs')
 const assert = require('assert')
@@ -377,6 +429,27 @@ else
   skip=$((skip + 1))
   printf 'SKIP sl7 lock settings (no node)\n'
 fi
+
+# --- lock settings window: launcher (stubbed quickshell) ---------------------
+fresh_env
+W=$T/lockwin
+mkdir -p "$W/bin" "$W/home/Pictures" "$W/run" "$W/omarchy/shell/Commons" "$W/omarchy/shell/Ui"
+printf '#!/bin/bash\nprintf "%%s|%%s|%%s\\n" "$*" "$OMARCHY_PATH" "$SL7_PICTURE_DIRS" >%s\n' "$W/args" >"$W/bin/quickshell"
+printf '#!/bin/bash\necho "[]"\n' >"$W/bin/hyprctl"
+chmod +x "$W/bin/quickshell" "$W/bin/hyprctl"
+lockwin() { env PATH="$W/bin:$PATH" HOME="$W/home" XDG_RUNTIME_DIR="$W/run" OMARCHY_PATH="$W/omarchy" "$ROOT/omarchy-sl7-lock-settings"; }
+RUN=$W/run/omarchy-sl7-lock-settings
+check "lock settings: launches in its own quickshell" lockwin
+check "lock settings: started apart from the shell" grep -qx -- "-n -p $RUN|$W/omarchy|$W/home/Pictures" "$W/args"
+for f in shell.qml Edit.js SettingsModel.js; do
+  check "lock settings: $f assembled" test -s "$RUN/$f"
+done
+check "lock settings: Omarchy modules linked" bash -c "[[ \$(readlink '$RUN/Commons') == '$W/omarchy/shell/Commons' && \$(readlink '$RUN/Ui') == '$W/omarchy/shell/Ui' ]]"
+check "lock settings: opens again" lockwin
+rm -rf "$W/omarchy/shell/Ui" "$W/args"
+check_not "lock settings: fails without Omarchy" lockwin
+check_not "lock settings: nothing started then" test -e "$W/args"
+check "lock settings: the lock plugin does not include the window" bash -c "! grep -rq 'lock-settings' '$LIB/sl7-lock'"
 
 # --- SL7 lock plugin: install, way back and health check (stubbed omarchy commands) ----------
 fresh_env

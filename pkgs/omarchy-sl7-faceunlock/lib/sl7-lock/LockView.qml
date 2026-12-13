@@ -28,8 +28,25 @@ Item {
   property url backdropSource: ""
   property bool showClock: false
   property bool showDate: false
+  property bool showBattery: false
+  property bool showUser: false
+  property string userName: ""
+  property url userPicture: ""
+  // "theme" (and anything unknown), "pill", "underline" or "filled". The
+  // shapes of the last three follow Veil (fbnmtz/veil, MIT; see LICENSE).
+  property string passwordStyle: "theme"
+  // Share of the default blur, and the dim opacity (-1: the default).
+  property real backdropBlur: 1
+  property real backdropDim: -1
   property bool syncingPasswordText: false
   property bool viewReady: false
+
+  // Whatever the settings say, the desktop still stays blurred and dimmed: these
+  // floors, on top of Backdrop's 1/12 size capture, keep it unreadable.
+  readonly property real blurScale: isFinite(backdropBlur) ? Math.max(0.5, Math.min(1.5, backdropBlur)) : 1
+  readonly property bool dimChosen: isFinite(backdropDim) && backdropDim >= 0
+  readonly property real desktopDim: dimChosen ? Math.max(0.2, Math.min(0.9, backdropDim)) : 0.45
+  readonly property real wallpaperDim: dimChosen ? Math.min(0.9, backdropDim) : 0
 
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: 381
@@ -163,7 +180,7 @@ Item {
       blurEnabled: root.loadBackground && wallpaper.ready
       blur: 1.0
       blurMax: 128
-      blurMultiplier: 1.25
+      blurMultiplier: 1.25 * root.blurScale
       contrast: -0.08
     }
 
@@ -186,14 +203,14 @@ Item {
       blurEnabled: true
       blur: 1.0
       blurMax: 64
-      blurMultiplier: 1.5
+      blurMultiplier: 1.5 * root.blurScale
     }
 
     Rectangle {
       anchors.fill: parent
-      visible: backdrop.status === Image.Ready
+      visible: opacity > 0
       color: Commons.Color.background
-      opacity: 0.45
+      opacity: backdrop.status === Image.Ready ? root.desktopDim : root.wallpaperDim
     }
 
     MouseArea {
@@ -230,6 +247,26 @@ Item {
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
       }
+
+      // Own files behind loaders: if one fails, the lock shows without it.
+      Loader {
+        id: userLoader
+        anchors.horizontalCenter: parent.horizontalCenter
+        active: root.showUser
+        visible: active
+        source: active ? "UserBadge.qml" : ""
+      }
+
+      Binding { target: userLoader.item; property: "name"; value: root.userName; when: userLoader.status === Loader.Ready }
+      Binding { target: userLoader.item; property: "picture"; value: root.userPicture; when: userLoader.status === Loader.Ready }
+    }
+
+    Loader {
+      anchors.top: parent.top
+      anchors.right: parent.right
+      anchors.margins: 24
+      active: root.showBattery
+      source: active ? "BatteryStatus.qml" : ""
     }
 
     BorderSurface {
@@ -237,9 +274,14 @@ Item {
       width: root.fieldWidth
       height: root.fieldHeight
       anchors.centerIn: parent
-      color: Commons.Color.lock.background
-      borderSpec: root.inputBorderSpec
-      radius: Style.cornerRadius
+      color: root.passwordStyle === "underline" ? "transparent" : Commons.Color.lock.background
+      // "filled" has no border until there is an error to show.
+      borderSpec: root.passwordStyle === "underline" ? Border.withWidth(root.inputBorderSpec, "0 0 " + root.outlineThickness + " 0")
+        : root.passwordStyle === "filled" && !root.errorState ? Border.none()
+        : root.inputBorderSpec
+      radius: root.passwordStyle === "pill" ? height / 2
+        : root.passwordStyle === "underline" ? 0
+        : Style.cornerRadius
       clip: true
 
       transform: Translate {

@@ -27,11 +27,16 @@ check() { # name, command...
   shift
   if "$@" >/dev/null 2>&1; then ok_ "$name"; else bad_ "$name"; fi
 }
+check_not() {
+  local name=$1
+  shift
+  if "$@" >/dev/null 2>&1; then bad_ "$name"; else ok_ "$name"; fi
+}
 
 # shellcheck source=../lib/lock.sh
 source "$ROOT/lib/lock.sh"
 
-QML=("$SRC/Service.qml" "$SRC/LockView.qml" "$SRC/Backdrop.qml")
+QML=("$SRC/Service.qml" "$SRC/LockView.qml" "$SRC/Backdrop.qml" "$SRC/UserBadge.qml" "$SRC/BatteryStatus.qml")
 uses() { grep -ohE "$1" "${QML[@]}" | sort -u; }
 has_prop() { grep -Eq "property +[A-Za-z]+ +$1:" "$2"; }
 
@@ -73,6 +78,47 @@ done
 for p in path version versionPrefix cached constrainDecode decodeSize; do
   check "BackgroundMedia.$p" has_prop "$p" "$SH/Ui/BackgroundMedia.qml"
 done
+
+# --- lock settings window -----------------------------------------------------------
+# A process of its own: a failure here breaks the window, never the lock.
+UI=$SH/Ui
+for n in Toggle ButtonGroup Button PanelSlider TextField PanelKeyCatcher BorderSurface; do
+  check "Ui qmldir exports $n (settings)" grep -Eq "^$n [0-9.]+ $n\\.qml" "$UI/qmldir"
+done
+while read -r file prop; do
+  check "$file.$prop" has_prop "$prop" "$UI/$file.qml"
+done <<'PROPS'
+Toggle label
+Toggle checked
+Toggle hasCursor
+ButtonGroup options
+ButtonGroup value
+ButtonGroup focusable
+Button text
+Button bordered
+Button hasCursor
+PanelSlider minimum
+PanelSlider maximum
+PanelSlider step
+PanelSlider integer
+PanelSlider liveValue
+PanelSlider trackColor
+PanelKeyCatcher blocked
+PROPS
+for s in moveRequested tabRequested activateRequested closeRequested; do
+  check "PanelKeyCatcher.$s" grep -Eq "signal +$s\\(" "$UI/PanelKeyCatcher.qml"
+done
+check "PanelSlider.released" grep -Eq 'signal +released\(' "$UI/PanelSlider.qml"
+for f in controlSpec none withWidth; do
+  check "Border.$f()" grep -Eq "function +$f\\(" "$SH/Commons/Border.qml"
+done
+for f in hoverFillFor selectedFillFor; do
+  check "Style.$f()" grep -Eq "function +$f\\(" "$SH/Commons/Style.qml"
+done
+for h in omarchy-menu-file omarchy-menu-select; do
+  check "helper binary bin/$h (picture picker)" test -x "$CK/bin/$h"
+done
+check_not "picture picker needs no python" grep -q 'python' "$CK/bin/omarchy-menu-file" "$CK/bin/omarchy-menu-select"
 
 # --- shell host ---------------------------------------------------------------------
 check "plugin shell API has serviceFor()" grep -Eq 'function +serviceFor\(' "$SH/services/PluginShellApi.qml"

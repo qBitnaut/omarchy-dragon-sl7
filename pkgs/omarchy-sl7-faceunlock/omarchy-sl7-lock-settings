@@ -1,0 +1,49 @@
+#!/bin/bash
+# Opens Lock Screen Settings (lib/lock-settings) in a quickshell of its own,
+# apart from the Omarchy shell and therefore from the lock.
+set -euo pipefail
+
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+lib=${self%/*}/lib
+[[ -d $lib/lock-settings ]] || lib=/usr/lib/sl7-faceunlock
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+
+fail() {
+  printf 'Lock Screen Settings: %s\n' "$1" >&2
+  command -v notify-send >/dev/null && notify-send "Lock Screen Settings" "$1"
+  exit 1
+}
+
+command -v quickshell >/dev/null || fail "quickshell is not installed"
+[[ -d $OMARCHY_PATH/shell/Commons && -d $OMARCHY_PATH/shell/Ui ]] || fail "no Omarchy shell at $OMARCHY_PATH"
+[[ -n ${XDG_RUNTIME_DIR:-} ]] || fail "XDG_RUNTIME_DIR is not set"
+
+# Already open: bring it forward rather than doing nothing.
+if command -v hyprctl >/dev/null && command -v jq >/dev/null; then
+  address=$(hyprctl clients -j 2>/dev/null |
+    jq -r '[.[] | select(.class == "org.quickshell" and .title == "Lock Screen Settings")][0].address // empty' 2>/dev/null) || address=""
+  if [[ -n $address ]]; then
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$address\" })" >/dev/null 2>&1 ||
+      hyprctl dispatch focuswindow "address:$address" >/dev/null
+    exit 0
+  fi
+fi
+
+# qs.Commons and qs.Ui resolve against the config directory, so the window is
+# assembled in one that links Omarchy's modules.
+run=$XDG_RUNTIME_DIR/omarchy-sl7-lock-settings
+mkdir -p "$run" "$HOME/.config/omarchy"
+ln -sfn "$OMARCHY_PATH/shell/Commons" "$run/Commons"
+ln -sfn "$OMARCHY_PATH/shell/Ui" "$run/Ui"
+ln -sfn "$lib/sl7-lock/SettingsModel.js" "$run/SettingsModel.js"
+ln -sfn "$lib/lock-settings/Edit.js" "$run/Edit.js"
+cmp -s "$lib/lock-settings/shell.qml" "$run/shell.qml" || cp -- "$lib/lock-settings/shell.qml" "$run/shell.qml"
+
+# Where the picture menu looks.
+dirs=""
+for dir in "$HOME/Pictures" "$HOME/Downloads"; do
+  [[ -d $dir ]] && dirs+=${dirs:+:}$dir
+done
+export SL7_PICTURE_DIRS=${dirs:-$HOME}
+
+exec quickshell -n -p "$run"

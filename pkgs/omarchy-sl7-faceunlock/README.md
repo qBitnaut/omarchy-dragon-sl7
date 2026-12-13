@@ -206,7 +206,8 @@ previous behaviour.
 - the desktop, blurred and dimmed, as the background. A still of each screen is
   taken just before locking, scaled to a twelfth, kept in memory only and
   dropped on unlock. If it is not there within 350 ms, the wallpaper is used.
-- a clock and the date.
+- a clock and the date, and optionally the battery level and your name and
+  picture (see Settings).
 
 Everything else (password, fingerprint, `lock wake`, idle blank, translations)
 is the stock code.
@@ -216,6 +217,7 @@ omarchy-sl7-faceunlock lock sl7         # install or update (unlocked session)
 omarchy-sl7-faceunlock lock stock       # back to Omarchy's lock screen
 omarchy-sl7-faceunlock lock sl7-remove  # back to stock and delete the plugin
 omarchy-shell lock preview              # look at it without locking; click to close
+omarchy-shell lock previewTimed 6       # the same, closing by itself
 ```
 
 `lock sl7` disables `nate.howdy-lock` if it is on, copies the plugin to
@@ -228,14 +230,36 @@ after an Omarchy update broke the clone).
 
 ### Settings
 
-`~/.config/omarchy/sl7-lock.json`, all keys optional. A missing or invalid file
-or value means the default.
+**Lock Screen Settings** in the app launcher (Super+Space) is a window for
+these, or run `omarchy-sl7-lock-settings`. Arrows or `h j k l` move and change,
+Enter or Space activates, Escape closes. Changes are saved as you make them, and
+**Preview** shows the lock for six seconds without locking (a click closes it
+sooner). It runs in a quickshell of its own, so a fault in it cannot stop the
+lock from loading, and it does not touch PAM. It applies to this lock screen
+only, installed with `lock sl7`.
 
-```json
-{ "clock": true, "date": true, "background": "desktop" }
-```
+The window edits `~/.config/omarchy/sl7-lock.json`; keys it does not know are
+kept, and a file that is not valid JSON is left alone. All keys are optional,
+and a missing or invalid file or value means the default:
 
-`"background": "wallpaper"` turns the screen capture off altogether.
+| Key | Default | Values |
+|---|---|---|
+| `clock`, `date` | `true` | `true`, `false` |
+| `battery` | `false` | charge level, top right; nothing without a battery |
+| `user` | `false` | name and round picture above the password box |
+| `userName` | `""` | empty: your login name |
+| `picture` | `""` | absolute or `~/` path to an image; otherwise the initial |
+| `background` | `"desktop"` | `"desktop"`, `"wallpaper"` (no screen capture at all) |
+| `blur` | `100` | percent of the default, 50 to 150 |
+| `dim` | unset | percent, 0 to 90. Unset: 45 over the desktop, 0 over the wallpaper |
+| `passwordStyle` | `"theme"` | `"theme"`, `"pill"`, `"underline"`, `"filled"` |
+
+The desktop still cannot be made readable from here: it is captured at a twelfth
+of the size whatever the file says, and the lock itself never blurs it less than
+50% or dims it less than 20%.
+
+The picture is chosen from the Omarchy menu, which lists `~/Pictures` and
+`~/Downloads` (your home directory if neither exists).
 
 ### Getting back to the stock lock
 

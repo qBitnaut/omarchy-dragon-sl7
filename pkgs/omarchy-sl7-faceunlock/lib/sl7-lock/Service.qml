@@ -38,6 +38,8 @@ Item {
   readonly property int maxFaceAttempts: 5
   property var settings: SettingsModel.defaults()
   property bool previewPending: false
+  readonly property string lockUserName: settings.userName.trim() || String(Quickshell.env("USER") || "")
+  readonly property url lockUserPicture: SettingsModel.pictureUrl(settings.picture, home)
   // Null when the backdrop is turned off or failed to load: wallpaper then.
   readonly property var backdrop: backdropLoader.item
   property int fingerprintUnreachedStreak: 0
@@ -297,7 +299,22 @@ Item {
     previewVisible = true
   }
 
+  function startPreview() {
+    previewCloseTimer.stop()
+    settingsFile.reload()
+    refreshBackground()
+    refreshFingerprintStatus()
+    refreshFaceStatus()
+    if (!currentlyLocked() && !previewVisible && backdrop) {
+      previewPending = true
+      backdrop.start()
+    } else {
+      showPreview()
+    }
+  }
+
   function hidePreview() {
+    previewCloseTimer.stop()
     previewPending = false
     previewVisible = false
     if (!currentlyLocked()) clearBackdrop()
@@ -353,6 +370,7 @@ Item {
 
     // After the lock is queued, so nothing here can keep it from happening. The
     // capture runs within the screen-stabilizing wait and adds no delay.
+    previewCloseTimer.stop()
     previewPending = false
     previewVisible = false
     clearBackdrop()
@@ -682,6 +700,13 @@ Item {
         backdropSource: root.backdropUrl(lockSurface.screen)
         showClock: root.settings.clock
         showDate: root.settings.date
+        showBattery: root.settings.battery
+        showUser: root.settings.user
+        userName: root.lockUserName
+        userPicture: root.lockUserPicture
+        passwordStyle: root.settings.passwordStyle
+        backdropBlur: root.settings.blur / 100
+        backdropDim: root.settings.dim === null ? -1 : root.settings.dim / 100
         passwordText: root.enteredPassword
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
@@ -727,6 +752,13 @@ Item {
       backdropSource: root.backdropUrl(previewWindow.screen)
       showClock: root.settings.clock
       showDate: root.settings.date
+      showBattery: root.settings.battery
+      showUser: root.settings.user
+      userName: root.lockUserName
+      userPicture: root.lockUserPicture
+      passwordStyle: root.settings.passwordStyle
+      backdropBlur: root.settings.blur / 100
+      backdropDim: root.settings.dim === null ? -1 : root.settings.dim / 100
       passwordText: ""
     }
 
@@ -840,6 +872,12 @@ Item {
     onLoaded: root.settings = SettingsModel.parse(text())
     onLoadFailed: root.settings = SettingsModel.parse("")
     onFileChanged: reload()
+  }
+
+  // Closes a previewTimed() preview, whether or not its caller is still there.
+  Timer {
+    id: previewCloseTimer
+    onTriggered: root.hidePreview()
   }
 
   Loader {
@@ -1217,6 +1255,7 @@ Item {
     function status(): string {
       return JSON.stringify({
         sl7Lock: true,
+        settingsVersion: 2,
         locked: root.currentlyLocked(),
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
@@ -1242,15 +1281,15 @@ Item {
 
     // Takes the desktop stills the same way a lock does, without locking.
     function preview(): string {
-      root.refreshBackground()
-      root.refreshFingerprintStatus()
-      root.refreshFaceStatus()
-      if (!root.currentlyLocked() && !root.previewVisible && root.backdrop) {
-        root.previewPending = true
-        root.backdrop.start()
-      } else {
-        root.showPreview()
-      }
+      root.startPreview()
+      return "ok"
+    }
+
+    // The settings window's Preview button.
+    function previewTimed(seconds: int): string {
+      root.startPreview()
+      previewCloseTimer.interval = Math.max(1, Math.min(30, seconds)) * 1000
+      previewCloseTimer.restart()
       return "ok"
     }
 
