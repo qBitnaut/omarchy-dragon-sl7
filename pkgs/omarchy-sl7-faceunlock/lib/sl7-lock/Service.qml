@@ -224,6 +224,8 @@ Item {
 
     failureMessage = ""
     faceUnavailable = false
+    // Counted here, so a cancelled scan uses an attempt like any other.
+    faceAttempts += 1
     faceAuthenticating = true
     runWake()
     faceWatchdog.restart()
@@ -236,11 +238,19 @@ Item {
     faceAuthenticating = false
     faceWatchdog.stop()
     if (facePam.active) facePam.abort()
+    capFaceAttempts()
+  }
+
+  function capFaceAttempts() {
+    if (faceLockedOut || faceAttempts < maxFaceAttempts) return
+    faceLockedOut = true
+    logEvent("face-locked-out")
   }
 
   function cancelFace() {
     if (!faceAuthenticating && !facePam.active) return
     stopFaceScan()
+    if (faceLockedOut) failureMessage = I18n.t("lock.sl7.faceLockedOut", "Too many face attempts, use your password")
     runWake()
     logEvent("face-cancelled")
   }
@@ -257,10 +267,8 @@ Item {
     }
 
     faceUnavailable = unavailable
-    faceAttempts += 1
-    if (faceAttempts >= maxFaceAttempts) {
-      faceLockedOut = true
-      logEvent("face-locked-out")
+    capFaceAttempts()
+    if (faceLockedOut) {
       failureMessage = I18n.t("lock.sl7.faceLockedOut", "Too many face attempts, use your password")
     } else if (message) {
       failureMessage = message

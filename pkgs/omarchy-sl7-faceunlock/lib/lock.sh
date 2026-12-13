@@ -522,23 +522,43 @@ sl7lock_listed() {
 
 # Copy the shipped files over the installed ones. The scratch directory starts
 # with a dot so the plugin scan skips it.
+# The installed copy is moved aside, not deleted, until the new one is in place.
 sl7lock_copy() {
-  local src dir new
+  local src dir new old
   src=$(sl7lock_src)
   dir=$(sl7lock_dir)
   new=${dir%/*}/.sl7-lock.new
+  old=${dir%/*}/.sl7-lock.old
+  rm -rf -- "$new" "$old"
+  if mkdir -p -- "$new" && cp -- "$src"/* "$new/" && { [[ ! -e $dir ]] || mv -- "$dir" "$old"; }; then
+    if mv -- "$new" "$dir"; then
+      rm -rf -- "$old"
+      return 0
+    fi
+    [[ ! -e $old ]] || mv -- "$old" "$dir"
+  fi
   rm -rf -- "$new"
-  mkdir -p -- "$new" && cp -- "$src"/* "$new/" && rm -rf -- "$dir" && mv -- "$new" "$dir" || {
-    rm -rf -- "$new"
-    err "could not copy the lock plugin to $dir"
-    return 1
-  }
+  err "could not copy the lock plugin to $dir"
+  return 1
+}
+
+sl7lock_shell_json() {
+  printf '%s/.config/omarchy/shell.json' "$HOME"
+}
+
+# Does shell.json still expect our plugin? True even when its files are gone.
+sl7lock_referenced() {
+  local f
+  f=$(sl7lock_shell_json)
+  [[ -f $f ]] && jq -e --arg id "$SL7_LOCK_ID" \
+    'any(.plugins[]?; .id == $id) or ((.cloneSourceRestores // []) | index($id) != null)' "$f" >/dev/null 2>&1
 }
 
 # Last resort, with a shell that does not answer: hand the lock back in
 # shell.json. A copy of the file is kept beside it.
 sl7lock_edit_shell_json() {
-  local f=$HOME/.config/omarchy/shell.json out
+  local f out
+  f=$(sl7lock_shell_json)
   [[ -f $f ]] || return 1
   out=$(jq --arg a "$SL7_LOCK_ID" --arg b "$LOCK_ID" '
       if .plugins then .plugins |= map(select(.id != $a and .id != $b)) else . end
@@ -548,7 +568,9 @@ sl7lock_edit_shell_json() {
   cp -p -- "$f" "$f.sl7-bak" && printf '%s\n' "$out" >"$f"
 }
 
-# Back to Omarchy's own lock screen, from either plugin.
+# Back to Omarchy's own lock screen, from either plugin. Works while locked, as
+# a rescue from a TTY: enabling omarchy.lock swaps the clone out in one step, and
+# the stock lock then takes over the lock the compositor still holds.
 sl7lock_stock() {
   local restored=0
   export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
@@ -557,13 +579,15 @@ sl7lock_stock() {
     return 0
   fi
   if lock_session_locked; then
-    err "the screen is locked; unlock it first"
-    return 1
+    warn "the screen is locked: the stock lock screen takes it over; unlock with your password"
   fi
-  if command -v omarchy-plugin-enable >/dev/null 2>&1; then
+  # Enable first: there is never a moment with no lock plugin enabled. The
+  # disables only clear what a second clone would leave behind.
+  if command -v omarchy-plugin-enable >/dev/null 2>&1 &&
+    omarchy-plugin-enable omarchy.lock >/dev/null 2>&1; then
+    restored=1
     omarchy-plugin-disable "$SL7_LOCK_ID" >/dev/null 2>&1 || true
     lock_installed && lock_disable_plugin
-    omarchy-plugin-enable omarchy.lock >/dev/null 2>&1 && restored=1
   fi
   if ((!restored)); then
     sl7lock_edit_shell_json || {
@@ -597,12 +621,15 @@ sl7lock_install() {
   [[ $(lock_stock_state) == matches* ]] ||
     warn "Omarchy's stock lock differs from the version this plugin was cloned from ($LOCK_STOCK_VERSION); watch the checks below"
 
-  sl7lock_copy || return 1
+  if ! sl7lock_copy; then
+    sl7lock_stock
+    return 1
+  fi
   # Howdy Lock goes first: disabling it hands omarchy.lock back, so ours then
   # records that it has to restore it.
   if [[ $(lock_enabled_state) == enabled ]]; then
     lock_disable_plugin
-    [[ $(lock_enabled_state) == disabled ]] || { err "could not disable $LOCK_ID"; return 1; }
+    [[ $(lock_enabled_state) == disabled ]] || { err "could not disable $LOCK_ID"; sl7lock_stock; return 1; }
   fi
   omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
   if ! sl7lock_wait_for sl7lock_listed || ! omarchy-plugin-enable "$SL7_LOCK_ID" >/dev/null; then
@@ -641,9 +668,9 @@ sl7lock_health_check() {
   local wait=${SL7_LOCK_HEALTH_WAIT:-10} i
   command -v omarchy-shell >/dev/null 2>&1 || return 0
   lock_wait_shell || { note "health check: the shell did not answer; skipping"; return 0; }
-  # A plugin that did not load can also drop out of the list while omarchy.lock
-  # stays disabled.
-  [[ $(sl7lock_state) == enabled || $(lock_plugin_state omarchy.lock) == disabled ]] || return 0
+  # A plugin that did not load, or whose files are gone, can be out of the list
+  # while omarchy.lock stays disabled; shell.json still names it then.
+  [[ $(sl7lock_state) == enabled ]] || sl7lock_referenced || return 0
   for i in 1 2 3; do
     lock_ipc_dead || return 0
     (( i < 3 )) && sleep "$wait"
@@ -667,7 +694,7 @@ sl7lock_health_check() {
 # Login hook for our plugin: health check, then only say that an update is
 # waiting. Nothing new is loaded without the checks in sl7lock_install.
 sl7lock_auto() {
-  sl7lock_installed || return 0
+  sl7lock_installed || sl7lock_referenced || return 0
   sl7lock_health_check || return 1
   if [[ $(sl7lock_state) == enabled ]] && ! sl7lock_current; then
     note "SL7 lock screen update waiting: omarchy-sl7-faceunlock lock sl7"

@@ -142,8 +142,10 @@ the stack as `sufficient` did. A non-match records a failure and falls through
 to the password stack, which still works (until the lockout trips). Anything
 else (module skipped, camera unavailable, the `abort_if_ssh` password-only
 path the app uses) jumps over the faillock lines and counts nothing. The
-lockout limits come from `/etc/security/faillock.conf` (by default 3 failures,
-10 minutes), shared with the password. The lock screen process runs as you:
+lockout limits of `omarchy-lock-face` come from `/etc/security/faillock.conf`:
+on Omarchy 4.6.1 that is 10 failures (`deny = 10`) and 600 s (the `unlock_time`
+default). The password stacks pass `deny=10 unlock_time=120` themselves. The
+failure record is shared between them. The lock screen process runs as you:
 faillock can only count there once a tally file exists, so check
 `faillock --user $USER` after a few failed face attempts on the SL7. Clear a
 lockout with `sudo faillock --user $USER --reset`.
@@ -237,14 +239,29 @@ or value means the default.
 
 ### Getting back to the stock lock
 
-- `omarchy-sl7-faceunlock lock stock`
+**Stuck on the lock screen:** from a TTY (Ctrl+Alt+F3) or SSH, as your user:
+
+```
+omarchy plugin enable omarchy.lock
+```
+
+This works while the session is locked: it disables the clone, and the stock lock
+takes over the held lock, so you unlock with your password. Do not disable the
+clone on its own first. If `omarchy` is not found or complains about
+`OMARCHY_PATH`:
+`OMARCHY_PATH=/usr/share/omarchy /usr/share/omarchy/bin/omarchy-plugin-enable omarchy.lock`.
+(Taken from the Omarchy 4.6.1 sources; not yet tried on the device.)
+
+Otherwise:
+
+- `omarchy-sl7-faceunlock lock stock` (also works while locked)
 - without this package:
-  `omarchy plugin disable qbitnaut.sl7-lock; omarchy plugin enable omarchy.lock; omarchy-restart-shell`
+  `omarchy plugin enable omarchy.lock; omarchy-restart-shell`
 - with a shell that does not answer: `lock stock` edits
   `~/.config/omarchy/shell.json` itself (backup `shell.json.sl7-bak`).
 
 After `pacman -R omarchy-sl7-faceunlock` the copied plugin stays; remove it with
-the second command above and delete its directory.
+`omarchy plugin enable omarchy.lock` and delete its directory.
 
 Compatibility with a new Omarchy:
 `tests/sl7-lock-compat.sh <omarchy-checkout>` (static, CI runs it).

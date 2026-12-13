@@ -335,6 +335,44 @@ assert.deepStrictEqual(parse('{"clock":false,"background":"wallpaper","other":1}
 assert.deepStrictEqual(parse('{"date":false}'), { clock: true, date: false, background: 'desktop' })
 JS
   check "sl7 lock settings: defaults, overrides and invalid input" node "$T/settings-test.js" "$LIB/sl7-lock/SettingsModel.js"
+  cat >"$T/face-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const qml = fs.readFileSync(process.argv[2], 'utf8')
+const fns = ['startFace', 'stopFaceScan', 'capFaceAttempts', 'cancelFace', 'handleFaceFinished'].map(name => {
+  const m = qml.match(new RegExp('^  function ' + name + '(\\([^)]*\\) \\{\\n[\\s\\S]*?\\n  \\})$', 'm'))
+  assert(m, name)
+  return 's.' + name + ' = function' + m[1]
+})
+const load = new Function('s', 'with (s) {\n' + fns.join('\n') + '\n}')
+function lock() {
+  const s = {
+    lockRequested: true, sessionLock: { secure: true }, faceConfigured: true,
+    authenticatingPassword: false, faceAuthenticating: false, faceUnavailable: false,
+    faceLockedOut: false, faceAttempts: 0, maxFaceAttempts: 5, failureMessage: '', scans: 0,
+    I18n: { t: (key, fallback) => fallback },
+    faceWatchdog: { restart() {}, stop() {} },
+    runWake() {}, logEvent() {}, finishUnlock() {}
+  }
+  s.facePam = { active: false, start() { s.scans++; this.active = true; return true }, abort() { this.active = false } }
+  load(s)
+  return s
+}
+// every way of ending a scan uses an attempt
+// (a scan that completes has left its PAM conversation inactive)
+const completed = unavailable => s => { s.facePam.active = false; s.handleFaceFinished(false, unavailable) }
+for (const end of [s => s.cancelFace(), s => s.stopFaceScan(), completed(false), completed(true)]) {
+  const s = lock()
+  for (let i = 0; i < 20; i++) {
+    s.startFace()
+    end(s)
+  }
+  assert.strictEqual(s.scans, 5)
+  assert.strictEqual(s.faceAttempts, 5)
+  assert.strictEqual(s.faceLockedOut, true)
+}
+JS
+  check "sl7 lock: five scans per lock, cancelled ones included" node "$T/face-test.js" "$LIB/sl7-lock/Service.qml"
 else
   skip=$((skip + 1))
   printf 'SKIP sl7 lock settings (no node)\n'
@@ -420,6 +458,40 @@ rm -f "$S/locked" "$S/notify"
 check "sl7 lock: health check, dead and unlocked" "$APP" lock auto
 check "sl7 lock: health check restored stock and said so" bash -c "[[ ! -e '$S/ours' ]] && grep -q 'stock Omarchy lock screen is back' '$S/notify'"
 rm -f "$S/broken"
+
+# rescue while locked
+check "sl7 lock: install again" "$APP" lock sl7
+: >"$S/locked"
+: >"$S/log"
+check "sl7 lock: way back works while locked" "$APP" lock stock
+check "sl7 lock: stock is enabled before anything is disabled" bash -c "[[ ! -e '$S/ours' && \$(head -n1 '$S/log') == 'enable omarchy.lock' ]]"
+rm -f "$S/locked"
+
+# a swap that fails keeps the old copy, and the stock lock comes back
+check "sl7 lock: install for the swap test" "$APP" lock sl7
+printf '#!/bin/bash\n[[ ${1:-} == -- && ${2:-} == *.sl7-lock.new ]] && exit 1\nexec %s "$@"\n' "$(PATH=$old_path command -v mv)" >"$B/mv"
+chmod +x "$B/mv"
+echo '// old' >>"$P/Service.qml"
+check_not "sl7 lock: failed swap fails the install" "$APP" lock sl7
+check "sl7 lock: failed swap keeps the previous files" grep -qx '// old' "$P/Service.qml"
+check "sl7 lock: failed swap restores stock" bash -c "[[ ! -e '$S/ours' && ! -e '$SL7_PLUGIN_DIR/.sl7-lock.new' && ! -e '$SL7_PLUGIN_DIR/.sl7-lock.old' ]]"
+rm -f "$B/mv"
+
+# orphan: enabled in shell.json, files gone, nothing answering
+H2=$T/env/orphan
+mkdir -p "$H2/.config/omarchy"
+printf '{"plugins":[{"id":"qbitnaut.sl7-lock"}],"disabledPlugins":["omarchy.lock"],"cloneSourceRestores":["qbitnaut.sl7-lock"]}\n' >"$H2/.config/omarchy/shell.json"
+rm -rf "$P" "$SL7_PLUGIN_DIR/nate.howdy-lock"
+: >"$S/ours"
+: >"$S/broken"
+: >"$S/log"
+check "sl7 lock: health check, plugin files gone" env HOME="$H2" "$APP" lock auto
+check "sl7 lock: orphan healed, stock restored" bash -c "[[ ! -e '$S/ours' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/ours"
+: >"$S/log"
+check "sl7 lock: no files and no reference, nothing done" bash -c "'$APP' lock auto && ! grep -q 'enable omarchy.lock' '$S/log'"
+rm -f "$S/broken" "$S/ours"
+check "sl7 lock: install before remove" "$APP" lock sl7
 check "sl7 lock: remove" "$APP" lock sl7-remove
 check "sl7 lock: plugin directory gone" test ! -e "$P"
 
