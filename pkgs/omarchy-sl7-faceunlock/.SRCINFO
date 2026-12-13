@@ -20,6 +20,7 @@ pkgbase = omarchy-sl7-faceunlock
 	depends = diffutils
 	depends = coreutils
 	depends = util-linux
+	depends = procps-ng
 	optdepends = omarchy: the floating terminal launcher, menu and plugin manager
 	optdepends = v4l-utils: the one-frame camera check in the wizard
 	optdepends = pamtester: authenticate against omarchy-lock-face from the Test menu

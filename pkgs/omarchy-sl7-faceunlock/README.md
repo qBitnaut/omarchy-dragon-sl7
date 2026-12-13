@@ -251,7 +251,10 @@ type "lock") is a window for these, or run `omarchy-sl7-lock-settings`. Arrows o
 Enter or Space activates, Escape closes. Changes are saved as you make them, and
 **Preview** shows the lock for six seconds without locking (a click closes it
 sooner). It runs in a quickshell of its own, so a fault in it cannot stop the
-lock from loading, and it does not touch PAM. It applies to this lock screen
+lock from loading, and it does not touch PAM. It does not open on a locked
+session and closes when the session locks: while any second quickshell runs,
+Omarchy cannot tell that a lock left by a crashed shell is stranded, so no lock
+screen takes it over. It applies to this lock screen
 only, installed with `lock sl7`.
 
 The menu row is one of the rows `--menu-install` adds (done at each login,
@@ -289,9 +292,11 @@ The picture is chosen from the Omarchy menu, which lists `~/Pictures` and
 
 ### Getting back to the stock lock
 
-**Stuck on the lock screen:** from a TTY (Ctrl+Alt+F3) or SSH, as your user:
+**Stuck on the lock screen:** from a TTY (Ctrl+Alt+F3) or SSH, as your user,
+close a settings window that may be left open, then switch:
 
 ```
+pkill -f 'quickshell .*omarchy-sl7-lock-settings'
 omarchy plugin enable omarchy.lock
 ```
 
@@ -390,8 +395,11 @@ can happen after switching back from a TTY:
 lock screen itself is broken (blank, unresponsive, no field), get to a shell on
 another VT (Ctrl+Alt+F3) or over SSH, log in as your user, and:
 
-1. Switch back to the stock lock screen:
+1. Close a Lock Screen Settings window that may be left open (it stops a lock
+   screen from taking over a stranded lock), then switch back to the stock lock
+   screen:
    ```
+   pkill -f 'quickshell .*omarchy-sl7-lock-settings'
    omarchy plugin enable omarchy.lock
    ```
 2. If the shell does not come back, kill the shell and restart it:

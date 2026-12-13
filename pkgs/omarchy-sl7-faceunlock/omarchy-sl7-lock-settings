@@ -1,6 +1,10 @@
 #!/bin/bash
 # Opens Lock Screen Settings (lib/lock-settings) in a quickshell of its own,
 # apart from the Omarchy shell and therefore from the lock.
+#
+# It never runs on a locked session, and this script stays to close it when the
+# session locks: a second quickshell makes omarchy-hyprland-session-lock-stranded
+# answer "undetermined", so no lock screen could retake a stranded lock.
 set -euo pipefail
 
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
@@ -17,6 +21,15 @@ fail() {
 command -v quickshell >/dev/null || fail "quickshell is not installed"
 [[ -d $OMARCHY_PATH/shell/Commons && -d $OMARCHY_PATH/shell/Ui ]] || fail "no Omarchy shell at $OMARCHY_PATH"
 [[ -n ${XDG_RUNTIME_DIR:-} ]] || fail "XDG_RUNTIME_DIR is not set"
+
+# Only the compositor's "certainly unlocked" counts; it works with a dead shell.
+PATH=$PATH:$OMARCHY_PATH/bin
+unlocked() {
+  local rc=0
+  omarchy-hyprland-session-locked >/dev/null 2>&1 || rc=$?
+  ((rc == 1))
+}
+unlocked || fail "the screen is (or may be) locked"
 
 # Already open: bring it forward rather than doing nothing.
 if command -v hyprctl >/dev/null && command -v jq >/dev/null; then
@@ -46,4 +59,20 @@ for dir in "$HOME/Pictures" "$HOME/Downloads"; do
 done
 export SL7_PICTURE_DIRS=${dirs:-$HOME}
 
-exec quickshell -n -p "$run"
+quickshell -n -p "$run" &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
+while kill -0 "$pid" 2>/dev/null; do
+  if ! unlocked; then
+    kill "$pid" 2>/dev/null || true
+    sleep 1
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    exit 0
+  fi
+  sleep "${SL7_SETTINGS_POLL:-1}"
+done
+rc=0
+wait "$pid" || rc=$?
+exit "$rc"

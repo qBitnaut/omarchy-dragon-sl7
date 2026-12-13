@@ -14,7 +14,7 @@ arch=('any')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
 license=('MIT')
 depends=('bash' 'howdy-next' 'sl7-ir-bridge>=0.1.0-2' 'gum' 'jq' 'sudo' 'systemd' 'pam'
-         'gawk' 'sed' 'grep' 'diffutils' 'coreutils' 'util-linux')
+         'gawk' 'sed' 'grep' 'diffutils' 'coreutils' 'util-linux' 'procps-ng')
 optdepends=('omarchy: the floating terminal launcher, menu and plugin manager'
             'v4l-utils: the one-frame camera check in the wizard'
             'pamtester: authenticate against omarchy-lock-face from the Test menu')

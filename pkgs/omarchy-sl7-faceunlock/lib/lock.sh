@@ -146,8 +146,11 @@ lock_legacy_retire() {
   lock_wait_shell || { note "$LEGACY_LOCK_ID: the shell did not answer; trying again at the next login"; return 0; }
   if ! lock_referenced "$LEGACY_LOCK_ID"; then
     [[ $(lock_legacy_state) == enabled ]] || return 0
-  elif [[ $(lock_legacy_state) != enabled ]] && sl7lock_answers; then
-    return 0 # a leftover entry only: our lock is in charge
+  elif [[ $(lock_legacy_state) != enabled ]] &&
+    { [[ $(sl7lock_state) == enabled ]] || lock_referenced "$SL7_LOCK_ID"; }; then
+    # A leftover entry only, if our lock is in charge. The shell may still be
+    # loading it, so give it time to answer.
+    ! sl7lock_wait_for sl7lock_answers || return 0
   fi
   if lock_session_locked || lock_hint_locked; then
     note "$LEGACY_LOCK_ID: the session is (or may be) locked; trying again at the next login"
@@ -284,6 +287,19 @@ sl7lock_edit_shell_json() {
   cp -p -- "$f" "$f.sl7-bak" && printf '%s\n' "$out" >"$f"
 }
 
+# A Lock Screen Settings window is a second quickshell, and while one runs no
+# lock screen can retake a stranded lock (see omarchy-sl7-lock-settings). It
+# closes itself on a lock; the rescue paths close it too, in case it is hung.
+lock_close_settings() {
+  local pat='^quickshell -n -p .*/omarchy-sl7-lock-settings$' i
+  pkill -u "$UID" -f -- "$pat" 2>/dev/null || return 0
+  for i in 1 2 3 4 5; do
+    pgrep -u "$UID" -f -- "$pat" >/dev/null 2>&1 || return 0
+    sleep 0.2
+  done
+  pkill -KILL -u "$UID" -f -- "$pat" 2>/dev/null || true
+}
+
 # Back to Omarchy's own lock screen, from either plugin. Works while locked, as
 # a rescue from a TTY: enabling omarchy.lock swaps the clone out in one step, and
 # the stock lock then takes over the lock the compositor still holds.
@@ -294,6 +310,7 @@ sl7lock_stock() {
     note "[dry-run] would disable $SL7_LOCK_ID and $LEGACY_LOCK_ID and enable omarchy.lock"
     return 0
   fi
+  lock_close_settings
   if lock_session_locked; then
     warn "the screen is locked: the stock lock screen takes it over; unlock with your password"
   fi

@@ -57,6 +57,11 @@ PAM
 H=$LIB/root-helper
 
 # --- static ---------------------------------------------------------------------
+# Git's mode is what gets packaged and run in CI; a checkout with core.fileMode
+# off hides a missing x bit.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  check "scripts are executable in git" bash -c "cd '$ROOT' && git ls-files | while read -r f; do [[ \$(head -c2 -- \"\$f\") != '#!' ]] || git ls-files -s -- \"\$f\" | grep -q '^100755' || exit 1; done"
+fi
 check "no trailing whitespace" bash -c "! grep -rIn '[[:space:]]\$' '$ROOT' --exclude-dir=.git"
 if command -v shellcheck >/dev/null; then
   check "shellcheck -S warning" shellcheck -S warning -x "$APP" "$LIB"/*.sh "$H" "$LIB/lid-closed" "$ROOT/omarchy-sl7-lock-settings" "$ROOT/tests/run-tests.sh" "$ROOT/tests/fake-howdy"
@@ -434,7 +439,8 @@ W=$T/lockwin
 mkdir -p "$W/bin" "$W/home/Pictures" "$W/run" "$W/omarchy/shell/Commons" "$W/omarchy/shell/Ui"
 printf '#!/bin/bash\nprintf "%%s|%%s|%%s\\n" "$*" "$OMARCHY_PATH" "$SL7_PICTURE_DIRS" >%s\n' "$W/args" >"$W/bin/quickshell"
 printf '#!/bin/bash\necho "[]"\n' >"$W/bin/hyprctl"
-chmod +x "$W/bin/quickshell" "$W/bin/hyprctl"
+printf '#!/bin/bash\nexit "$(cat %s 2>/dev/null || echo 1)"\n' "$W/lockrc" >"$W/bin/omarchy-hyprland-session-locked"
+chmod +x "$W/bin"/*
 lockwin() { env PATH="$W/bin:$PATH" HOME="$W/home" XDG_RUNTIME_DIR="$W/run" OMARCHY_PATH="$W/omarchy" "$ROOT/omarchy-sl7-lock-settings"; }
 RUN=$W/run/omarchy-sl7-lock-settings
 check "lock settings: launches in its own quickshell" lockwin
@@ -444,6 +450,24 @@ for f in shell.qml Edit.js SettingsModel.js; do
 done
 check "lock settings: Omarchy modules linked" bash -c "[[ \$(readlink '$RUN/Commons') == '$W/omarchy/shell/Commons' && \$(readlink '$RUN/Ui') == '$W/omarchy/shell/Ui' ]]"
 check "lock settings: opens again" lockwin
+rm -f "$W/args"
+for rc in 0 2; do
+  echo "$rc" >"$W/lockrc"
+  check_not "lock settings: not opened when the lock check says $rc" lockwin
+done
+check_not "lock settings: nothing started on a locked session" test -e "$W/args"
+rm -f "$W/lockrc"
+# an open window is closed when the session locks, even one that ignores TERM
+printf '#!/bin/bash\ntrap "" TERM\necho $$ >%s\nwhile :; do sleep 0.1; done\n' "$W/qspid" >"$W/bin/quickshell"
+SL7_SETTINGS_POLL=0.1 lockwin >/dev/null 2>&1 &
+sup=$!
+for _ in {1..50}; do [[ -s $W/qspid ]] && break; sleep 0.1; done
+check "lock settings: stays open while unlocked" kill -0 "$(cat "$W/qspid")"
+echo 0 >"$W/lockrc"
+for _ in {1..50}; do kill -0 "$sup" 2>/dev/null || break; sleep 0.1; done
+check_not "lock settings: supervisor ends on lock" kill -0 "$sup"
+check_not "lock settings: window killed on lock" kill -0 "$(cat "$W/qspid")"
+rm -f "$W/lockrc"
 rm -rf "$W/omarchy/shell/Ui" "$W/args"
 check_not "lock settings: fails without Omarchy" lockwin
 check_not "lock settings: nothing started then" test -e "$W/args"
@@ -462,6 +486,8 @@ cat >"$B/omarchy-shell" <<STUB
 [[ \$1 == shell ]] && { [[ -e $S/shell-down ]] && exit 1; exit 0; }
 [[ -e $S/ipc-slow ]] && { echo "Shell is not ready." >&2; exit 1; }
 [[ -e $S/silent ]] && { echo "Target not found." >&2; exit 1; }
+n=\$(cat $S/loading 2>/dev/null || echo 0)
+((n > 0)) && { echo \$((n - 1)) >$S/loading; echo "Target not found." >&2; exit 1; }
 [[ -e $S/locked ]] && { echo '{"secure":true}'; exit 0; }
 if [[ -e $S/ours ]]; then
   [[ -e $S/broken ]] && { echo "Target not found." >&2; exit 1; }
@@ -504,6 +530,8 @@ printf '#!/bin/bash\necho restart >>%s/log\n' "$S" >"$B/omarchy-restart-shell"
 printf '#!/bin/bash\n[[ -e %s/locked ]] && exit 0\nexit 1\n' "$S" >"$B/omarchy-hyprland-session-locked"
 printf '#!/bin/bash\necho no\n' >"$B/loginctl"
 printf '#!/bin/bash\necho "$*" >>%s/notify\n' "$S" >"$B/notify-send"
+# never the real pkill: record whether it ran before the stock lock was enabled
+printf '#!/bin/bash\ngrep -qs "enable omarchy.lock" %s/log && echo after >>%s/pkill || echo "before $*" >>%s/pkill\nexit 1\n' "$S" "$S" "$S" >"$B/pkill"
 chmod +x "$B"/*
 old_path=$PATH
 export PATH=$B:$PATH SL7_LOCK_HEALTH_WAIT=0 SL7_LOCK_SHELL_POLL=0 SL7_LOCK_SHELL_MAX=0
@@ -558,7 +586,9 @@ rm -f "$S/broken"
 check "sl7 lock: install again" "$APP" lock sl7
 : >"$S/locked"
 : >"$S/log"
+rm -f "$S/pkill"
 check "sl7 lock: way back works while locked" "$APP" lock stock
+check "sl7 lock: a settings window is closed before the switch" grep -q '^before .*omarchy-sl7-lock-settings' "$S/pkill"
 check "sl7 lock: stock is enabled before anything is disabled" bash -c "[[ ! -e '$S/ours' && \$(head -n1 '$S/log') == 'enable omarchy.lock' ]]"
 rm -f "$S/locked"
 
@@ -678,6 +708,10 @@ check "sl7 lock beside a disabled Howdy Lock" env HOME="$H3" "$APP" lock sl7
 printf '{"plugins":[{"id":"qbitnaut.sl7-lock"},{"id":"nate.howdy-lock"}]}\n' >"$J"
 : >"$S/log"
 check "legacy leftover entry, ours answering: our lock is left alone" bash -c "HOME='$H3' '$APP' lock auto && [[ ! -s '$S/log' && -e '$S/ours' ]]"
+# the shell is still loading our lock: the first probes find nothing
+echo 3 >"$S/loading"
+: >"$S/log"
+check "legacy leftover entry, ours slow to load: waited for, left alone" bash -c "HOME='$H3' SL7_LOCK_SHELL_MAX=5 '$APP' lock auto && [[ ! -s '$S/log' && -e '$S/ours' && \$(cat '$S/loading') == 0 ]]"
 
 export PATH=$old_path
 unset SL7_LOCK_HEALTH_WAIT SL7_LOCK_SHELL_POLL SL7_LOCK_SHELL_MAX
