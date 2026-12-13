@@ -14,7 +14,7 @@
 #      omarchy-surface-sl7 drop-in is in effect (--block-driver=cpufreq) and the running
 #      daemon does not report CpuDriver cpufreq.
 #      A packaged ExecStart= line with arguments beyond the binary is flagged too.
-#   3. The Face Unlock lock screen overlay (omarchy-sl7-faceunlock) is current, if used.
+#   3. The Face Unlock lock screen (omarchy-sl7-faceunlock): no retired Howdy Lock, state of ours.
 set -u
 
 keep_pkgs=(systemd-ukify python-gobject)
@@ -108,19 +108,16 @@ else
   info "omarchy-power-profiles-daemon not installed; nothing to collide with"
 fi
 
-# 3. lock screen overlay
+# 3. lock screen
 if [[ -x $faceunlock ]]; then
   lock_out=$("$faceunlock" lock status 2>/dev/null)
-  if grep -q 'installed=yes' <<<"$lock_out"; then
-    if grep -q 'patched=yes' <<<"$lock_out"; then
-      pass "Face Unlock lock overlay is applied"
-    else
-      warn "Face Unlock lock overlay is not (fully) applied: omarchy-sl7-faceunlock lock apply (while unlocked)"
-    fi
-    state=$(sed -n 's/.*state=\([a-z]*\).*/\1/p' <<<"$lock_out" | head -n1)
-    [[ $state == enabled ]] || info "lock plugin state: ${state:-unknown}"
+  if grep -qx 'legacy-lock=enabled' <<<"$lock_out"; then
+    warn "Howdy Lock (nate.howdy-lock) is no longer supported: omarchy-sl7-faceunlock lock stock (while unlocked)"
+  elif grep -q '^sl7-lock=enabled ' <<<"$lock_out"; then
+    pass "SL7 lock screen is enabled"
+    grep -q 'sl7-lock-current=yes' <<<"$lock_out" || info "SL7 lock screen update waiting: omarchy-sl7-faceunlock lock sl7"
   else
-    info "Face Unlock lock plugin not installed; skipped"
+    info "SL7 lock screen not in use; skipped"
   fi
 fi
 

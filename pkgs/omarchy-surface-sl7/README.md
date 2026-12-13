@@ -663,7 +663,7 @@ Omarchy's extractor now lays out the SL7 files correctly has not been tested her
   and the root watcher re-applies when the daemon's bus name reappears.
   `omarchy-sl7-preupdate-check` (read-only; `--fix` runs `pacman -D --asexplicit` on
   `systemd-ukify` and `python-gobject` if they are only dependencies) checks this, the
-  explicit-install state and the Face Unlock lock overlay before an Omarchy update.
+  explicit-install state and the Face Unlock lock screen before an Omarchy update.
 - **Bag guard** (`omarchy-sl7-bag-guard`, unit `omarchy-surface-sl7-bag-guard.service`, enabled by
   default, config `/etc/omarchy-surface-sl7/bag-guard.conf`). A backstop for a laptop that is
   awake in a bag: logind normally suspends on lid close, and this acts only when that did not
