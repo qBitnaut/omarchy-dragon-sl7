@@ -319,6 +319,120 @@ printf '{ "a": \n' >"$SL7_MENU_FILE"
 check_not "menu refuses broken file" "$APP" --menu-install
 check "broken file left alone" bash -c "[[ \$(cat '$SL7_MENU_FILE') == '{ \"a\": ' ]]"
 
+# --- SL7 lock: settings parser (pure JS) -----------------------------------------------------
+if command -v node >/dev/null; then
+  cat >"$T/settings-test.js" <<'JS'
+const fs = require('fs')
+const assert = require('assert')
+const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library$/m, '')
+const { parse, defaults } = new Function(src + '\nreturn { parse, defaults }')()
+const d = defaults()
+assert.deepStrictEqual(d, { clock: true, date: true, background: 'desktop' })
+for (const bad of ['', undefined, '{', '[]', 'null', '3', '"x"', '{"clock":"no","date":0,"background":"web"}'])
+  assert.deepStrictEqual(parse(bad), d)
+assert.deepStrictEqual(parse('{"clock":false,"background":"wallpaper","other":1}'),
+  { clock: false, date: true, background: 'wallpaper' })
+assert.deepStrictEqual(parse('{"date":false}'), { clock: true, date: false, background: 'desktop' })
+JS
+  check "sl7 lock settings: defaults, overrides and invalid input" node "$T/settings-test.js" "$LIB/sl7-lock/SettingsModel.js"
+else
+  skip=$((skip + 1))
+  printf 'SKIP sl7 lock settings (no node)\n'
+fi
+
+# --- SL7 lock plugin: install, way back and health check (stubbed omarchy commands) ----------
+fresh_env
+B=$T/sl7bin
+S=$T/sl7state
+rm -rf "$B" "$S"
+mkdir -p "$B" "$S" "$SL7_PLUGIN_DIR"
+cat >"$B/omarchy-shell" <<STUB
+#!/bin/bash
+[[ \$1 == -q ]] && shift
+[[ \$1 == shell ]] && exit 0
+[[ -e $S/locked ]] && { echo '{"secure":true}'; exit 0; }
+if [[ -e $S/ours ]]; then
+  [[ -e $S/broken ]] && { echo "Target not found." >&2; exit 1; }
+  echo '{"sl7Lock":true,"passwordPam":true,"secure":false,"requested":false,"sessionLocked":false}'
+else
+  echo '{"passwordPam":true,"secure":false,"requested":false,"sessionLocked":false}'
+fi
+STUB
+cat >"$B/omarchy-plugin-list" <<STUB
+#!/bin/bash
+on() { [[ -e $S/\$1 ]] && echo true || echo false; }
+stock=true
+[[ -e $S/ours || -e $S/nate ]] && stock=false
+echo "[{\"id\":\"qbitnaut.sl7-lock\",\"enabled\":\$(on ours)},{\"id\":\"nate.howdy-lock\",\"enabled\":\$(on nate)},{\"id\":\"omarchy.lock\",\"enabled\":\$stock}]"
+STUB
+cat >"$B/omarchy-plugin-enable" <<STUB
+#!/bin/bash
+echo "enable \$1" >>$S/log
+case \$1 in
+qbitnaut.sl7-lock) : >$S/ours ;;
+omarchy.lock) rm -f $S/ours $S/nate ;;
+esac
+STUB
+cat >"$B/omarchy-plugin-disable" <<STUB
+#!/bin/bash
+echo "disable \$1" >>$S/log
+case \$1 in
+qbitnaut.sl7-lock) rm -f $S/ours ;;
+nate.howdy-lock) rm -f $S/nate ;;
+esac
+STUB
+printf '#!/bin/bash\necho restart >>%s/log\n' "$S" >"$B/omarchy-restart-shell"
+printf '#!/bin/bash\n[[ -e %s/locked ]] && exit 0\nexit 1\n' "$S" >"$B/omarchy-hyprland-session-locked"
+printf '#!/bin/bash\necho no\n' >"$B/loginctl"
+printf '#!/bin/bash\necho "$*" >>%s/notify\n' "$S" >"$B/notify-send"
+chmod +x "$B"/*
+old_path=$PATH
+export PATH=$B:$PATH SL7_LOCK_HEALTH_WAIT=0 SL7_LOCK_SHELL_POLL=0 SL7_LOCK_SHELL_MAX=0
+P=$SL7_PLUGIN_DIR/qbitnaut.sl7-lock
+
+check "sl7 lock: manifest is a clone of omarchy.lock" jq -e '.id == "qbitnaut.sl7-lock" and .omarchy.clonedFrom == "omarchy.lock" and .keepLoaded' "$LIB/sl7-lock/manifest.json"
+check "sl7 lock: face unlock uses the PAM service" grep -q 'config: "omarchy-lock-face"' "$LIB/sl7-lock/Service.qml"
+check "sl7 lock: face scan only from the lock view" bash -c "[[ \$(grep -c 'startFace()' '$LIB/sl7-lock/Service.qml') == 2 ]] && grep -q 'onFaceUnlockRequested: root.startFace()' '$LIB/sl7-lock/Service.qml'"
+: >"$S/locked"
+check_not "sl7 lock: install refused while locked" "$APP" lock sl7
+check "sl7 lock: refused install copied nothing" test ! -e "$P"
+rm -f "$S/locked"
+: >"$S/nate"
+mkdir -p "$SL7_PLUGIN_DIR/nate.howdy-lock"
+: >"$SL7_PLUGIN_DIR/nate.howdy-lock/Service.qml"
+check "sl7 lock: install" "$APP" lock sl7
+check "sl7 lock: files are the shipped ones" diff -r "$LIB/sl7-lock" "$P"
+check "sl7 lock: nate disabled before ours is enabled" bash -c "awk '/disable nate.howdy-lock/{d=NR} /enable qbitnaut.sl7-lock/{e=NR} END{exit !(d && e && d<e)}' '$S/log'"
+check "sl7 lock: shell restarted to verify a cold load" grep -qx restart "$S/log"
+check "sl7 lock: status reports it" bash -c "'$APP' lock status | grep -qx 'sl7-lock=enabled sl7-lock-current=yes' && '$APP' status --json | jq -e '.sl7_lock.state == \"enabled\"'"
+echo '// old' >>"$P/Service.qml"
+check "sl7 lock: login hook only reports an update" bash -c "'$APP' lock auto && grep -q '^// old' '$P/Service.qml' && grep -q 'lock sl7' '$S/notify'"
+check "sl7 lock: way back to stock" "$APP" lock stock
+check "sl7 lock: stock is enabled again" bash -c "[[ ! -e '$S/ours' && ! -e '$S/nate' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/broken"
+: >"$S/log"
+check_not "sl7 lock: a plugin that does not answer fails the install" "$APP" lock sl7
+check "sl7 lock: and the stock lock is restored" bash -c "[[ ! -e '$S/ours' ]] && grep -qx 'enable omarchy.lock' '$S/log'"
+: >"$S/ours"
+: >"$S/locked"
+check "sl7 lock: health check leaves a locked session alone" bash -c "'$APP' lock auto && [[ -e '$S/ours' ]]"
+rm -f "$S/locked" "$S/notify"
+check "sl7 lock: health check, dead and unlocked" "$APP" lock auto
+check "sl7 lock: health check restored stock and said so" bash -c "[[ ! -e '$S/ours' ]] && grep -q 'stock Omarchy lock screen is back' '$S/notify'"
+rm -f "$S/broken"
+check "sl7 lock: remove" "$APP" lock sl7-remove
+check "sl7 lock: plugin directory gone" test ! -e "$P"
+
+# shell.json fallback when the shell cannot make the change
+mkdir -p "$T/env/home/.config/omarchy"
+printf '{"plugins":[{"id":"qbitnaut.sl7-lock"},{"id":"a.b"}],"disabledPlugins":["omarchy.lock","x.y"],"cloneSourceRestores":["qbitnaut.sl7-lock"]}\n' >"$T/env/home/.config/omarchy/shell.json"
+printf '#!/bin/bash\nexit 1\n' >"$B/omarchy-plugin-enable"
+check "sl7 lock: stock falls back to editing shell.json" env HOME="$T/env/home" "$APP" lock stock
+check "sl7 lock: shell.json edited" jq -e '.plugins == [{"id":"a.b"}] and .disabledPlugins == ["x.y"] and .cloneSourceRestores == []' "$T/env/home/.config/omarchy/shell.json"
+check "sl7 lock: shell.json backup kept" test -f "$T/env/home/.config/omarchy/shell.json.sl7-bak"
+export PATH=$old_path
+unset SL7_LOCK_HEALTH_WAIT SL7_LOCK_SHELL_POLL SL7_LOCK_SHELL_MAX
+
 # --- lock plugin overlay ------------------------------------------------------------------------
 nate=${SL7_TEST_NATE_REPO:-}
 if [[ -z $nate ]]; then

@@ -52,9 +52,14 @@ omarchy-sl7-faceunlock [--dry-run] [COMMAND]
   auth enable sudo|polkit [--accept-risk]
                                 password required; opt-in, prints a warning
   auth disable sudo|polkit|lock|all
+  lock sl7                      install or update the SL7 lock screen (face icon in the
+                                password field, blurred desktop, clock) and verify it
+  lock stock                    back to Omarchy's own lock screen
+  lock sl7-remove               back to stock and delete the SL7 lock plugin
   lock install|apply|update|remove|status
-                                apply = restore upstream, re-apply every overlay patch
-  lock auto                     re-apply only if the shipped patches changed (login hook)
+                                Howdy Lock; apply = restore upstream, re-apply every
+                                overlay patch
+  lock auto                     login hook: health check, re-apply changed patches
   --off                         emergency off: howdy disable 1 + remove every PAM line
   --remove                      interactive removal
   --menu-install [--auto]       add the Omarchy menu rows (per user)
@@ -135,6 +140,9 @@ main() {
     ;;
   lock)
     case ${1:-} in
+    sl7) sl7lock_install ;;
+    stock) sl7lock_stock ;;
+    sl7-remove) sl7lock_remove ;;
     install) lock_install ;;
     apply) lock_reapply ;;
     update) lock_update ;;

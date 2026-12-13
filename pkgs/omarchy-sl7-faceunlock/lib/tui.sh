@@ -32,11 +32,14 @@ status_json() {
     --argjson faces "${faces:-[]}" --argjson stacks "$stacks" \
     --arg lock_plugin "$lock_state" \
     --argjson lock_patched "$(lock_patched && echo true || echo false)" \
+    --arg sl7_lock "$(sl7lock_state)" \
+    --argjson sl7_lock_current "$(sl7lock_current && echo true || echo false)" \
     '{user: $user, howdy: {installed: $installed, version: $version},
       bridge: $bridge, bridge_busy: ($bridge_busy == "stuck"),
       foreign_writer: ($foreign == "foreign"), camera: {path: $camera_path, state: $camera},
       emitter: $emitter, lid: $lid, faces: $faces, stacks: $stacks,
-      lock_plugin: {state: $lock_plugin, patched: $lock_patched}}'
+      lock_plugin: {state: $lock_plugin, patched: $lock_patched},
+      sl7_lock: {state: $sl7_lock, current: $sl7_lock_current}}'
 }
 
 # mark LEVEL TEXT: good | warn | bad
@@ -104,13 +107,19 @@ status_text() {
     *) mark warn "face unlock for $s: off" ;;
     esac
   done
-  s=$(lock_enabled_state)
-  if lock_patched; then
-    mark good "lock screen plugin $LOCK_ID: patched, $s"
-  elif [[ $s == absent ]]; then
-    mark warn "lock screen plugin $LOCK_ID: not installed"
+  s=$(sl7lock_state)
+  if [[ $s == enabled ]]; then
+    mark good "lock screen plugin $SL7_LOCK_ID: enabled$(sl7lock_current || echo ', update waiting (lock sl7)')"
   else
-    mark warn "lock screen plugin $LOCK_ID: installed, not patched ($s)"
+    [[ $s == absent ]] || mark warn "lock screen plugin $SL7_LOCK_ID: installed, $s"
+    s=$(lock_enabled_state)
+    if lock_patched; then
+      mark good "lock screen plugin $LOCK_ID: patched, $s"
+    elif [[ $s == absent ]]; then
+      mark warn "lock screen plugin $LOCK_ID: not installed"
+    else
+      mark warn "lock screen plugin $LOCK_ID: installed, not patched ($s)"
+    fi
   fi
   s=$(lid_state)
   mark good "lid (logind): $s"
@@ -202,7 +211,7 @@ stack_test_hint() {
   case $1 in
   sudo) note "Test in a SECOND terminal: sudo -k && sudo true   (face, or password after the camera times out)" ;;
   polkit) note "Test: pkexec true   (Omarchy's polkit dialog appears)" ;;
-  lock) note "Test: lock with Super+Ctrl+L and press 'Unlock with face' (needs the lock plugin)" ;;
+  lock) note "Test: lock with Super+Ctrl+L and click the face icon or 'Unlock with face' (needs a lock plugin)" ;;
   esac
 }
 
@@ -449,8 +458,8 @@ Expect: the camera looks for you; if it does not match you get the password prom
 Also try with the camera covered: the password must still work." ;;
   polkit) say "Test it: in another terminal run:  pkexec true
 Expect: Omarchy's polkit dialog; face first, then the password." ;;
-  lock) say "Test it: install the lock plugin (Lock screen menu) if you have not, lock with Super+Ctrl+L
-and press 'Unlock with face'. The password box always stays available." ;;
+  lock) say "Test it: install a lock plugin (Lock screen menu) if you have not, lock with Super+Ctrl+L
+and click the face icon (or 'Unlock with face'). The password box always stays available." ;;
   esac
   if [[ $stack == lock ]] && command -v pamtester >/dev/null 2>&1; then
     say ""
@@ -490,14 +499,22 @@ ui_lock() {
   local choice
   while true; do
     ui_header "Lock screen"
-    say "Plugin: $LOCK_ID (nate8199, MIT), pinned at $LOCK_PIN"
+    say "SL7 lock screen ($SL7_LOCK_ID): $(sl7lock_state)"
+    say "Howdy Lock: $LOCK_ID (nate8199, MIT), pinned at $LOCK_PIN"
     say "Installed: $(lock_enabled_state)   Patched for howdy-next: $(lock_patched && echo yes || echo no)"
     say "PAM service omarchy-lock-face: $(pam_state lock)"
     say ""
-    note "Adds an 'Unlock with face' button; the camera runs only when you press it. 5 failed tries, then password only."
+    note "SL7: a face icon inside the password field. Howdy Lock: an 'Unlock with face' button."
+    note "Either way the camera runs only when you ask. 5 failed tries, then password only."
     note "The overlay patch swaps howdy-git's compare.py for PAM. If it fails to apply the stock lock stays."
-    choice=$(ui_menu "" "Install and enable" "Re-apply patch (after an upgrade)" "Update plugin and re-apply" "Remove plugin" "Back") || return 0
+    choice=$(ui_menu "" "Use the SL7 lock screen (restarts the shell)" "Back to the stock lock screen" "Install and enable" "Re-apply patch (after an upgrade)" "Update plugin and re-apply" "Remove plugin" "Back") || return 0
     case $choice in
+    "Use the SL7"*)
+      [[ $(pam_state lock) == enabled ]] || toggle_stack lock on
+      sl7lock_install
+      ui_pause
+      ;;
+    "Back to the stock"*) sl7lock_stock; ui_pause ;;
     "Install and enable")
       [[ $(pam_state lock) == enabled ]] || toggle_stack lock on
       ui_confirm "Install $LOCK_ID? It runs unsandboxed inside omarchy-shell; its code is MIT and was verified at $LOCK_PIN." && lock_install
@@ -604,6 +621,9 @@ ui_remove() {
   fi
   if lock_installed && ui_confirm "Also remove the $LOCK_ID plugin (stock lock screen returns)?"; then
     lock_remove
+  fi
+  if sl7lock_installed && ui_confirm "Also remove the $SL7_LOCK_ID plugin (stock lock screen returns)?"; then
+    sl7lock_remove
   fi
   if ui_confirm "Hide the Face Unlock rows from the Omarchy menu?"; then
     menu_remove

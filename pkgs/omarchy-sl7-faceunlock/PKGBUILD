@@ -8,7 +8,7 @@
 
 pkgname=omarchy-sl7-faceunlock
 pkgver=0.1.0
-pkgrel=11
+pkgrel=12
 pkgdesc='Omarchy-styled Face Unlock setup and face manager for the Surface Laptop 7 (howdy-next, IR bridge, PAM, lock screen)'
 arch=('any')
 url='https://github.com/qBitnaut/omarchy-dragon-sl7'
@@ -45,6 +45,12 @@ package() {
   install -Dm644 "$startdir/lib/lock-patch/howdy-lock-view-4.0.6.patch" "$lib/lock-patch/howdy-lock-view-4.0.6.patch"
   install -Dm644 "$startdir/lib/lock-patch/howdy-lock-wake-4.6.patch" "$lib/lock-patch/howdy-lock-wake-4.6.patch"
   install -Dm644 "$startdir/lib/lock-patch/LICENSE.nate8199" "$lib/lock-patch/LICENSE.nate8199"
+
+  # qbitnaut.sl7-lock, copied into the user's plugin directory by `lock sl7`
+  for f in "$startdir"/lib/sl7-lock/*; do
+    install -Dm644 "$f" "$lib/sl7-lock/${f##*/}"
+  done
+  install -Dm644 "$startdir/lib/sl7-lock/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.sl7-lock"
 
   install -Dm644 omarchy-sl7-faceunlock-menu.service \
     "$pkgdir/usr/lib/systemd/user/omarchy-sl7-faceunlock-menu.service"

@@ -26,6 +26,8 @@ post_upgrade() {
   echo '[face unlock]   omarchy-sl7-faceunlock lock apply && omarchy-restart-shell'
   echo '[face unlock] Then check the shell journal for TypeErrors from nate.howdy-lock, and run'
   echo '[face unlock] omarchy-shell lock status after one lock/unlock cycle (expect "locked":false).'
+  echo '[face unlock] SL7 lock screen (face icon in the password field): omarchy-sl7-faceunlock lock sl7'
+  echo '[face unlock] (also how an installed one is updated).'
 }
 
 pre_remove() {
@@ -44,4 +46,6 @@ post_remove() {
   echo '[face unlock] PAM lines removed. Enrolled faces stay in howdy-next (sudo howdy clear).'
   echo '[face unlock] Per-user leftovers: the menu rows (omarchy-sl7-faceunlock --menu-remove,'
   echo '[face unlock] run before removal) and the nate.howdy-lock plugin (omarchy plugin remove nate.howdy-lock).'
+  echo '[face unlock] SL7 lock screen, if used: omarchy plugin enable omarchy.lock &&'
+  echo '[face unlock]   rm -rf ~/.config/omarchy/plugins/qbitnaut.sl7-lock && omarchy-restart-shell'
 }

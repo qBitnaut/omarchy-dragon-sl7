@@ -8,7 +8,8 @@ that `sl7-ir-bridge` exposes at `/dev/v4l/by-id/sl7-ir-camera`, manages
 enrolled faces, and edits the PAM stacks for sudo, polkit and the lock screen
 with backups, markers and rollback.
 
-MIT licensed. The lock screen overlay is a patch against nate8199's
+MIT licensed. Two lock screens are supported: the package's own
+`qbitnaut.sl7-lock` (below) and Howdy Lock. The Howdy Lock overlay is a patch against nate8199's
 `nate.howdy-lock` plugin (MIT); its license text ships in
 `/usr/share/licenses/omarchy-sl7-faceunlock/LICENSE.nate8199`.
 
@@ -60,6 +61,7 @@ omarchy-sl7-faceunlock faces add LABEL | remove ID | clear
 omarchy-sl7-faceunlock auth status [--json]
 omarchy-sl7-faceunlock auth enable lock | sudo|polkit --accept-risk
 omarchy-sl7-faceunlock auth disable sudo|polkit|lock|all
+omarchy-sl7-faceunlock lock sl7|stock|sl7-remove
 omarchy-sl7-faceunlock lock install|apply|update|remove|status|auto
 omarchy-sl7-faceunlock --off
 omarchy-sl7-faceunlock --menu-install [--auto] | --menu-remove
@@ -189,7 +191,65 @@ time. The checks use bash builtins and stat only, before any D-Bus call, and the
 gate can only skip face, never grant it, and a broken gate falls back to the
 previous behaviour.
 
-## Lock screen
+## SL7 Lock Screen
+
+`qbitnaut.sl7-lock` is a clone of Omarchy's `omarchy.lock` (v4.6.1) with:
+
+- one face icon inside the password field, on the right. Click it to scan, click
+  again or press Escape to cancel. Typing a password works as before and ends a
+  running scan. The camera is never started on its own and never retried; five
+  failed scans and it is password only until the next lock. The icon is hidden
+  when face unlock is not set up (the stock fingerprint hint shows there then;
+  with both set up the fingerprint reader still unlocks).
+- the desktop, blurred and dimmed, as the background. A still of each screen is
+  taken just before locking, scaled to a twelfth, kept in memory only and
+  dropped on unlock. If it is not there within 350 ms, the wallpaper is used.
+- a clock and the date.
+
+Everything else (password, fingerprint, `lock wake`, idle blank, translations)
+is the stock code.
+
+```
+omarchy-sl7-faceunlock lock sl7         # install or update (unlocked session)
+omarchy-sl7-faceunlock lock stock       # back to Omarchy's lock screen
+omarchy-sl7-faceunlock lock sl7-remove  # back to stock and delete the plugin
+omarchy-shell lock preview              # look at it without locking; click to close
+```
+
+`lock sl7` disables `nate.howdy-lock` if it is on, copies the plugin to
+`~/.config/omarchy/plugins/qbitnaut.sl7-lock`, enables it, restarts the shell
+and waits for the plugin to answer `lock status`. If it does not, the stock lock
+is restored. A package upgrade does not change the installed copy: the login hook
+says an update is waiting, and `lock sl7` applies it. The login hook also
+restores the stock lock when the lock IPC is dead while unlocked (for example
+after an Omarchy update broke the clone).
+
+### Settings
+
+`~/.config/omarchy/sl7-lock.json`, all keys optional. A missing or invalid file
+or value means the default.
+
+```json
+{ "clock": true, "date": true, "background": "desktop" }
+```
+
+`"background": "wallpaper"` turns the screen capture off altogether.
+
+### Getting back to the stock lock
+
+- `omarchy-sl7-faceunlock lock stock`
+- without this package:
+  `omarchy plugin disable qbitnaut.sl7-lock; omarchy plugin enable omarchy.lock; omarchy-restart-shell`
+- with a shell that does not answer: `lock stock` edits
+  `~/.config/omarchy/shell.json` itself (backup `shell.json.sl7-bak`).
+
+After `pacman -R omarchy-sl7-faceunlock` the copied plugin stays; remove it with
+the second command above and delete its directory.
+
+Compatibility with a new Omarchy:
+`tests/sl7-lock-compat.sh <omarchy-checkout>` (static, CI runs it).
+
+## Howdy Lock
 
 Lock screen menu > Install and enable runs
 `omarchy plugin add https://github.com/nate8199/omarchy-plugin-howdy-face.git`

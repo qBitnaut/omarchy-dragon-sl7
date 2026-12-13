@@ -1,5 +1,7 @@
 # shellcheck shell=bash
-# omarchy-sl7-faceunlock: the Howdy Lock lock-screen plugin.
+# omarchy-sl7-faceunlock: the lock-screen plugins. Two are supported, one at a
+# time: qbitnaut.sl7-lock (ours, shipped in lib/sl7-lock, further down) and
+# Howdy Lock.
 #
 # nate.howdy-lock (https://github.com/nate8199/omarchy-plugin-howdy-face, MIT,
 # (c) nate8199 and David Heinemeier Hansson) is a replacement of omarchy.lock
@@ -98,6 +100,7 @@ lock_status() {
   lock_patch_lines
   say "stock-lock=$(lock_stock_state)"
   say "patchset=$(lock_patchset_version) applied-patchset=$(lock_recorded_patchset)"
+  say "sl7-lock=$(sl7lock_state) sl7-lock-current=$(sl7lock_current && echo yes || echo no)"
 }
 
 # Compare Omarchy's stock lock files with the LOCK_STOCK_VERSION hashes:
@@ -141,17 +144,22 @@ lock_record_patchset() {
   mkdir -p -- "${f%/*}" && lock_patchset_version >"$f" 2>/dev/null || true
 }
 
-# enabled | disabled | absent
-lock_enabled_state() {
+# enabled | disabled | unknown, for the plugin id $1.
+lock_plugin_state() {
   local json
-  lock_installed || { printf 'absent'; return; }
   command -v omarchy-plugin-list >/dev/null 2>&1 || { printf 'unknown'; return; }
   json=$(omarchy-plugin-list --json 2>/dev/null) || { printf 'unknown'; return; }
-  if jq -e --arg id "$LOCK_ID" 'any(.[]; .id == $id and .enabled)' >/dev/null 2>&1 <<<"$json"; then
+  if jq -e --arg id "$1" 'any(.[]; .id == $id and .enabled)' >/dev/null 2>&1 <<<"$json"; then
     printf 'enabled'
   else
     printf 'disabled'
   fi
+}
+
+# enabled | disabled | absent | unknown
+lock_enabled_state() {
+  lock_installed || { printf 'absent'; return; }
+  lock_plugin_state "$LOCK_ID"
 }
 
 lock_disable_plugin() {
@@ -287,6 +295,10 @@ lock_install() {
     omarchy plugin add "$LOCK_URL" --yes || { err "omarchy plugin add failed"; return 1; }
   fi
   lock_installed || { err "plugin did not land in $dir"; return 1; }
+  # Two lock plugins must never be enabled at once.
+  if [[ $(sl7lock_state) == enabled ]]; then
+    sl7lock_stock || return 1
+  fi
 
   # Pin the audited commit; the overlay is written against it.
   if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
@@ -437,6 +449,9 @@ lock_auto_reapply() {
   local cur
   export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
   PATH=$PATH:$OMARCHY_PATH/bin
+  sl7lock_auto || return 0
+  # Howdy Lock is left alone while the SL7 lock is in charge.
+  [[ $(sl7lock_state) == enabled ]] && return 0
   lock_installed || return 0
   lock_health_check || return 0
   cur=$(lock_patchset_version)
@@ -452,4 +467,212 @@ lock_auto_reapply() {
   if command -v notify-send >/dev/null 2>&1; then
     notify-send -a 'Face Unlock' 'Lock screen overlay updated' 'Run omarchy-restart-shell (while unlocked) to load it.' >/dev/null 2>&1 || true
   fi
+}
+
+# --- SL7 Lock Screen (qbitnaut.sl7-lock) ---------------------------------------
+#
+# A clone of omarchy.lock (Omarchy v4.6.1) shipped in $SL7_LIB/sl7-lock and
+# copied into the user's plugin directory. Files there only change through
+# sl7lock_install, which loads them in a restarted shell and puts the stock lock
+# back if they do not answer.
+
+SL7_LOCK_ID=qbitnaut.sl7-lock
+
+sl7lock_src() {
+  printf '%s/sl7-lock' "$SL7_LIB"
+}
+
+sl7lock_dir() {
+  printf '%s/%s' "${SL7_PLUGIN_DIR:-$HOME/.config/omarchy/plugins}" "$SL7_LOCK_ID"
+}
+
+sl7lock_installed() {
+  [[ -f $(sl7lock_dir)/Service.qml ]]
+}
+
+# Are the installed files the shipped ones?
+sl7lock_current() {
+  sl7lock_installed && diff -rq -- "$(sl7lock_src)" "$(sl7lock_dir)" >/dev/null 2>&1
+}
+
+# enabled | disabled | absent | unknown
+sl7lock_state() {
+  sl7lock_installed || { printf 'absent'; return; }
+  lock_plugin_state "$SL7_LOCK_ID"
+}
+
+# Is our plugin the one answering `lock status`, with password PAM ready?
+sl7lock_answers() {
+  omarchy-shell lock status 2>/dev/null | jq -e '.sl7Lock == true and .passwordPam == true' >/dev/null 2>&1
+}
+
+# Poll "$@" every SL7_LOCK_SHELL_POLL s (1) up to SL7_LOCK_SHELL_MAX s (30).
+sl7lock_wait_for() {
+  local poll=${SL7_LOCK_SHELL_POLL:-1} max=${SL7_LOCK_SHELL_MAX:-30} t=0
+  until "$@"; do
+    (( t >= max )) && return 1
+    sleep "$poll"
+    t=$((t + (poll > 0 ? poll : 1)))
+  done
+}
+
+sl7lock_listed() {
+  omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$SL7_LOCK_ID" 'any(.[]; .id == $id)' >/dev/null 2>&1
+}
+
+# Copy the shipped files over the installed ones. The scratch directory starts
+# with a dot so the plugin scan skips it.
+sl7lock_copy() {
+  local src dir new
+  src=$(sl7lock_src)
+  dir=$(sl7lock_dir)
+  new=${dir%/*}/.sl7-lock.new
+  rm -rf -- "$new"
+  mkdir -p -- "$new" && cp -- "$src"/* "$new/" && rm -rf -- "$dir" && mv -- "$new" "$dir" || {
+    rm -rf -- "$new"
+    err "could not copy the lock plugin to $dir"
+    return 1
+  }
+}
+
+# Last resort, with a shell that does not answer: hand the lock back in
+# shell.json. A copy of the file is kept beside it.
+sl7lock_edit_shell_json() {
+  local f=$HOME/.config/omarchy/shell.json out
+  [[ -f $f ]] || return 1
+  out=$(jq --arg a "$SL7_LOCK_ID" --arg b "$LOCK_ID" '
+      if .plugins then .plugins |= map(select(.id != $a and .id != $b)) else . end
+      | if .disabledPlugins then .disabledPlugins |= map(select(. != "omarchy.lock")) else . end
+      | if .cloneSourceRestores then .cloneSourceRestores |= map(select(. != $a and . != $b)) else . end
+    ' "$f") || return 1
+  cp -p -- "$f" "$f.sl7-bak" && printf '%s\n' "$out" >"$f"
+}
+
+# Back to Omarchy's own lock screen, from either plugin.
+sl7lock_stock() {
+  local restored=0
+  export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+  if [[ $DRY_RUN == 1 ]]; then
+    note "[dry-run] would disable $SL7_LOCK_ID and $LOCK_ID and enable omarchy.lock"
+    return 0
+  fi
+  if lock_session_locked; then
+    err "the screen is locked; unlock it first"
+    return 1
+  fi
+  if command -v omarchy-plugin-enable >/dev/null 2>&1; then
+    omarchy-plugin-disable "$SL7_LOCK_ID" >/dev/null 2>&1 || true
+    lock_installed && lock_disable_plugin
+    omarchy-plugin-enable omarchy.lock >/dev/null 2>&1 && restored=1
+  fi
+  if ((!restored)); then
+    sl7lock_edit_shell_json || {
+      err "could not restore the stock lock. Remove omarchy.lock from disabledPlugins in ~/.config/omarchy/shell.json, then run omarchy-restart-shell"
+      return 1
+    }
+    warn "the shell did not take the change; edited ~/.config/omarchy/shell.json instead"
+    if command -v omarchy-restart-shell >/dev/null 2>&1; then
+      omarchy-restart-shell >/dev/null 2>&1 || warn "run omarchy-restart-shell"
+    fi
+  fi
+  ok "the stock Omarchy lock screen is back"
+}
+
+sl7lock_install() {
+  local src c
+  src=$(sl7lock_src)
+  export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+  [[ -f $src/Service.qml && -f $src/manifest.json ]] || { err "lock plugin files missing: $src"; return 1; }
+  if [[ $DRY_RUN == 1 ]]; then
+    note "[dry-run] would copy $src to $(sl7lock_dir), enable it and restart the shell"
+    return 0
+  fi
+  for c in omarchy-shell omarchy-plugin-list omarchy-plugin-enable omarchy-plugin-disable omarchy-restart-shell; do
+    command -v "$c" >/dev/null 2>&1 || { err "$c is not available"; return 1; }
+  done
+  if lock_session_locked || lock_hint_locked; then
+    err "the screen is (or may be) locked; run this from an unlocked session"
+    return 1
+  fi
+  [[ $(lock_stock_state) == matches* ]] ||
+    warn "Omarchy's stock lock differs from the version this plugin was cloned from ($LOCK_STOCK_VERSION); watch the checks below"
+
+  sl7lock_copy || return 1
+  # Howdy Lock goes first: disabling it hands omarchy.lock back, so ours then
+  # records that it has to restore it.
+  if [[ $(lock_enabled_state) == enabled ]]; then
+    lock_disable_plugin
+    [[ $(lock_enabled_state) == disabled ]] || { err "could not disable $LOCK_ID"; return 1; }
+  fi
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+  if ! sl7lock_wait_for sl7lock_listed || ! omarchy-plugin-enable "$SL7_LOCK_ID" >/dev/null; then
+    err "could not enable $SL7_LOCK_ID"
+    sl7lock_stock
+    return 1
+  fi
+  # A cold load is what the next login does, so that is what gets verified.
+  omarchy-restart-shell >/dev/null 2>&1 || true
+  if ! sl7lock_wait_for sl7lock_answers; then
+    err "$SL7_LOCK_ID did not load; restoring the stock lock screen"
+    sl7lock_stock
+    omarchy-restart-shell >/dev/null 2>&1 || true
+    return 1
+  fi
+  ok "$SL7_LOCK_ID enabled and answering"
+  note "Look at it before you lock:  omarchy-shell lock preview   (click to close)"
+  note "Way back:  omarchy-sl7-faceunlock lock stock"
+}
+
+sl7lock_remove() {
+  if [[ $(sl7lock_state) != disabled && $(sl7lock_state) != absent ]]; then
+    sl7lock_stock || return 1
+  fi
+  [[ $DRY_RUN == 1 ]] && { note "[dry-run] would remove $(sl7lock_dir)"; return 0; }
+  rm -rf -- "$(sl7lock_dir)"
+  command -v omarchy-shell >/dev/null 2>&1 && omarchy-shell -q shell rescanPlugins >/dev/null 2>&1
+  ok "$SL7_LOCK_ID removed"
+}
+
+# Same rules as lock_health_check: act only when the lock IPC is confirmed dead
+# three times and the session is not locked. A plugin that failed to load has
+# left the stock lock disabled, so that is what gets restored. Returns 1 only
+# when it acted.
+sl7lock_health_check() {
+  local wait=${SL7_LOCK_HEALTH_WAIT:-10} i
+  command -v omarchy-shell >/dev/null 2>&1 || return 0
+  lock_wait_shell || { note "health check: the shell did not answer; skipping"; return 0; }
+  # A plugin that did not load can also drop out of the list while omarchy.lock
+  # stays disabled.
+  [[ $(sl7lock_state) == enabled || $(lock_plugin_state omarchy.lock) == disabled ]] || return 0
+  for i in 1 2 3; do
+    lock_ipc_dead || return 0
+    (( i < 3 )) && sleep "$wait"
+  done
+  if lock_hint_locked; then
+    note "health check: lock IPC is dead, but the session is (or may be) locked; leaving it alone"
+    return 0
+  fi
+  warn "$SL7_LOCK_ID does not answer while the shell is up; restoring the stock lock screen"
+  if sl7lock_stock; then
+    i='Its lock plugin did not answer; the stock Omarchy lock screen is back. Run: omarchy-sl7-faceunlock lock status'
+  else
+    i='Its lock plugin did not answer and the stock one could not be restored. Run: omarchy plugin enable omarchy.lock'
+  fi
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -u critical -a 'Face Unlock' 'SL7 lock screen problem' "$i" >/dev/null 2>&1 || true
+  fi
+  return 1
+}
+
+# Login hook for our plugin: health check, then only say that an update is
+# waiting. Nothing new is loaded without the checks in sl7lock_install.
+sl7lock_auto() {
+  sl7lock_installed || return 0
+  sl7lock_health_check || return 1
+  if [[ $(sl7lock_state) == enabled ]] && ! sl7lock_current; then
+    note "SL7 lock screen update waiting: omarchy-sl7-faceunlock lock sl7"
+    command -v notify-send >/dev/null 2>&1 &&
+      notify-send -a 'Face Unlock' 'SL7 lock screen update' 'Run: omarchy-sl7-faceunlock lock sl7' >/dev/null 2>&1
+  fi
+  return 0
 }

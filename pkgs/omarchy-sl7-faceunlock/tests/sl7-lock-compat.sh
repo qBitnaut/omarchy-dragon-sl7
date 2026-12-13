@@ -1,0 +1,111 @@
+#!/bin/bash
+# Compatibility check of the SL7 lock plugin (lib/sl7-lock) against an Omarchy
+# checkout. Usage: tests/sl7-lock-compat.sh <omarchy-checkout>
+#
+# Static only: greps the checkout (shell/ and bin/) for what the plugin depends
+# on. Nothing is installed or run. Exit 1 when a dependency is missing; drift of
+# the stock lock files it was cloned from only warns.
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+CK=${1:-}
+if [[ -z $CK || ! -d $CK/shell || ! -d $CK/bin ]]; then
+  printf 'usage: %s <omarchy-checkout (with shell/ and bin/)>\n' "$0" >&2
+  exit 2
+fi
+CK=$(cd "$CK" && pwd)
+SH=$CK/shell
+SRC=$ROOT/lib/sl7-lock
+
+pass=0
+fail=0
+warn=0
+ok_() { pass=$((pass + 1)); printf 'PASS %s\n' "$1"; }
+bad_() { fail=$((fail + 1)); printf 'FAIL %s\n' "$1"; }
+warn_() { warn=$((warn + 1)); printf 'WARN %s\n' "$1"; }
+check() { # name, command...
+  local name=$1
+  shift
+  if "$@" >/dev/null 2>&1; then ok_ "$name"; else bad_ "$name"; fi
+}
+
+# shellcheck source=../lib/lock.sh
+source "$ROOT/lib/lock.sh"
+
+QML=("$SRC/Service.qml" "$SRC/LockView.qml" "$SRC/Backdrop.qml")
+uses() { grep -ohE "$1" "${QML[@]}" | sort -u; }
+has_prop() { grep -Eq "property +[A-Za-z]+ +$1:" "$2"; }
+
+# --- modules ------------------------------------------------------------------------
+for n in Border Color Style I18n Util; do
+  check "Commons qmldir exports $n" grep -Eq "^singleton $n [0-9.]+ $n\\.qml" "$SH/Commons/qmldir"
+done
+check "Commons qmldir exports ShellIpc" grep -Eq '^ShellIpc [0-9.]+ ShellIpc\.qml' "$SH/Commons/qmldir"
+for n in BorderSurface BackgroundMedia; do
+  check "Ui qmldir exports $n" grep -Eq "^$n [0-9.]+ $n\\.qml" "$SH/Ui/qmldir"
+done
+
+# --- members ------------------------------------------------------------------------
+for t in $(uses 'Color\.lock\.[A-Za-z]+' | sed 's/.*\.//'); do
+  check "Color.lock.$t" has_prop "$t" "$SH/Commons/Color.qml"
+done
+check "Color.background" has_prop background "$SH/Commons/Color.qml"
+for t in $(uses 'Style\.font\.[A-Za-z]+' | sed 's/.*\.//'); do
+  check "Style.font.$t" has_prop "$t" "$SH/Commons/Style.qml"
+done
+for t in cornerRadius reduceMotion; do
+  check "Style.$t" has_prop "$t" "$SH/Commons/Style.qml"
+done
+check "Style.duration()" grep -Eq 'function +duration\(' "$SH/Commons/Style.qml"
+for f in t formatNumber; do
+  check "I18n.$f()" grep -Eq "function +$f\\(" "$SH/Commons/I18n.qml"
+done
+for t in formatLocale rightToLeft; do
+  check "I18n.$t" has_prop "$t" "$SH/Commons/I18n.qml"
+done
+for f in fileUrl isVideoPath; do
+  check "Util.$f()" grep -Eq "function +$f\\(" "$SH/Commons/Util.qml"
+done
+check "Border.surfaceSpec signature" grep -Eq 'function +surfaceSpec\(section, *token, *fallbackColor, *fallbackWidth, *alphaKey\)' "$SH/Commons/Border.qml"
+check "BorderSurface.borderSpec" has_prop borderSpec "$SH/Ui/BorderSurface.qml"
+for p in $(uses 'inputField\.border[A-Za-z]+' | sed 's/.*\.//'); do
+  check "BorderSurface.$p" has_prop "$p" "$SH/Ui/BorderSurface.qml"
+done
+for p in path version versionPrefix cached constrainDecode decodeSize; do
+  check "BackgroundMedia.$p" has_prop "$p" "$SH/Ui/BackgroundMedia.qml"
+done
+
+# --- shell host ---------------------------------------------------------------------
+check "plugin shell API has serviceFor()" grep -Eq 'function +serviceFor\(' "$SH/services/PluginShellApi.qml"
+check "shell injects publishSessionLocked" grep -q 'publishSessionLocked' "$SH/shell.qml"
+PR=$SH/services/PluginRegistry.qml
+check "clone inherits its source's capabilities" bash -c "grep -Eq 'firstParty\\[clonedFrom\\]' '$PR' && grep -Eq '__hostCapabilities *= *source' '$PR'"
+check "enabling a clone disables omarchy.lock" grep -Eq 'addDisabled\(config, *clonedFrom\)' "$PR"
+check "enabling omarchy.lock restores it from a clone" grep -Eq 'restoreCloneSource\(config, *activeClone, *key\)' "$PR"
+
+# --- helpers --------------------------------------------------------------------------
+# omarchy-lock-* are PAM services and layer namespaces, not binaries.
+for h in $(uses 'omarchy-[a-z][a-z0-9-]*[a-z0-9]'); do
+  case $h in
+    omarchy-lock-* | omarchy-sl7-*) continue ;;
+  esac
+  check "helper binary bin/$h" test -x "$CK/bin/$h"
+done
+for h in omarchy-shell omarchy-plugin-list omarchy-plugin-enable omarchy-plugin-disable omarchy-restart-shell \
+  omarchy-hyprland-session-locked; do
+  check "helper binary bin/$h (tooling)" test -x "$CK/bin/$h"
+done
+check "poster.sh of the stock lock" test -f "$SH/plugins/lock/poster.sh"
+
+# --- stock lock ------------------------------------------------------------------------
+M=$SH/plugins/lock/manifest.json
+check "stock lock manifest id is omarchy.lock" jq -e '.id == "omarchy.lock"' "$M"
+svc=$(sha256sum "$SH/plugins/lock/Service.qml" 2>/dev/null | cut -d' ' -f1)
+lv=$(sha256sum "$SH/plugins/lock/LockView.qml" 2>/dev/null | cut -d' ' -f1)
+if [[ $svc == "$LOCK_STOCK_SERVICE_SHA256" && $lv == "$LOCK_STOCK_LOCKVIEW_SHA256" ]]; then
+  ok_ "stock lock files match the cloned base (omarchy 4.6.0/4.6.1)"
+else
+  warn_ "stock lock changed since the clone base: port the change into lib/sl7-lock"
+fi
+
+printf '\n%s passed, %s failed, %s warnings\n' "$pass" "$fail" "$warn"
+((fail == 0))

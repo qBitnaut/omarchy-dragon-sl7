@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck jq
-          shellcheck -x -s bash -S warning pkgs/omarchy-sl7-faceunlock/tests/omarchy-compat.sh
+          shellcheck -x -s bash -S warning pkgs/omarchy-sl7-faceunlock/tests/omarchy-compat.sh             pkgs/omarchy-sl7-faceunlock/tests/sl7-lock-compat.sh
           if grep -rIn '[[:space:]]$' pkgs/omarchy-sl7-faceunlock; then
             echo "trailing whitespace found" >&2
             exit 1
@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           pkg=$(ls out/*.pkg.tar.* | head -n1)
           tar -tf "$pkg" | sort > out/contents.txt
-          for f in usr/bin/omarchy-sl7-faceunlock usr/lib/sl7-faceunlock/root-helper usr/lib/sl7-faceunlock/lid-closed usr/lib/sl7-faceunlock/lock-patch/howdy-lock-pam.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-state-sync.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-upstream-4.0.6.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-view-4.0.6.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-wake-4.6.patch usr/lib/sl7-faceunlock/lock-patch/LICENSE.nate8199 usr/share/licenses/omarchy-sl7-faceunlock/LICENSE.nate8199 usr/lib/systemd/user/omarchy-sl7-faceunlock-menu.service usr/lib/systemd/user/omarchy-sl7-faceunlock-lock.service; do
+          for f in usr/bin/omarchy-sl7-faceunlock usr/lib/sl7-faceunlock/root-helper usr/lib/sl7-faceunlock/lid-closed usr/lib/sl7-faceunlock/lock-patch/howdy-lock-pam.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-state-sync.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-upstream-4.0.6.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-view-4.0.6.patch usr/lib/sl7-faceunlock/lock-patch/howdy-lock-wake-4.6.patch usr/lib/sl7-faceunlock/lock-patch/LICENSE.nate8199 usr/lib/sl7-faceunlock/sl7-lock/manifest.json usr/lib/sl7-faceunlock/sl7-lock/Service.qml usr/lib/sl7-faceunlock/sl7-lock/LockView.qml usr/lib/sl7-faceunlock/sl7-lock/Backdrop.qml usr/lib/sl7-faceunlock/sl7-lock/SettingsModel.js usr/lib/sl7-faceunlock/sl7-lock/FingerprintModel.js usr/lib/sl7-faceunlock/sl7-lock/LICENSE usr/share/licenses/omarchy-sl7-faceunlock/LICENSE.nate8199 usr/lib/systemd/user/omarchy-sl7-faceunlock-menu.service usr/lib/systemd/user/omarchy-sl7-faceunlock-lock.service; do
             grep -qx "$f" out/contents.txt || { echo "missing: $f" >&2; exit 1; }
           done
 
@@ -104,6 +104,7 @@ jobs:
             rm -rf "$RUNNER_TEMP/omarchy-$tag"
             git clone -q --depth 1 --branch "$tag" https://github.com/omacom/omarchy.git "$RUNNER_TEMP/omarchy-$tag"
             pkgs/omarchy-sl7-faceunlock/tests/omarchy-compat.sh "$RUNNER_TEMP/omarchy-$tag" || rc=1
+            pkgs/omarchy-sl7-faceunlock/tests/sl7-lock-compat.sh "$RUNNER_TEMP/omarchy-$tag" || rc=1
             echo "::endgroup::"
           done
           exit "$rc"
@@ -140,4 +141,7 @@ jobs:
           git fetch -q --depth 1 https://github.com/omacom/omarchy.git "$ref"
           git -c advice.detachedHead=false checkout -q FETCH_HEAD
           cd "$GITHUB_WORKSPACE"
-          pkgs/omarchy-sl7-faceunlock/tests/omarchy-compat.sh "$RUNNER_TEMP/omarchy"
+          rc=0
+          pkgs/omarchy-sl7-faceunlock/tests/omarchy-compat.sh "$RUNNER_TEMP/omarchy" || rc=1
+          pkgs/omarchy-sl7-faceunlock/tests/sl7-lock-compat.sh "$RUNNER_TEMP/omarchy" || rc=1
+          exit "$rc"
