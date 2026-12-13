@@ -1,14 +1,16 @@
 {
   "schemaVersion": 1,
-  "id": "omarchy.lock",
-  "name": "Lock Screen",
+  "id": "qbitnaut.sl7-lock",
+  "name": "SL7 Lock Screen",
   "version": "1.0.0",
-  "author": "Omarchy",
-  "description": "Quickshell session lock with separate password and fingerprint PAM flows.",
+  "author": "qBitnaut",
+  "license": "MIT",
+  "description": "Omarchy's lock screen with a face unlock icon in the password field (howdy-next), a blurred desktop backdrop and a clock.",
   "omarchy": {
     "capabilities": [
       "authentication"
-    ]
+    ],
+    "clonedFrom": "omarchy.lock"
   },
   "kinds": [
     "service"

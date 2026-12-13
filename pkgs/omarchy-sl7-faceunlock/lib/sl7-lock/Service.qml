@@ -6,6 +6,10 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "FingerprintModel.js" as FingerprintModel
+import "SettingsModel.js" as SettingsModel
+
+// qbitnaut.sl7-lock: omarchy.lock from Omarchy v4.6.1 with face unlock through
+// the PAM service omarchy-lock-face, a blurred desktop backdrop and settings.
 
 Item {
   id: root
@@ -25,6 +29,17 @@ Item {
   property bool fingerprintAuthenticating: false
   property bool passwordPamConfigured: false
   property bool fingerprintConfigured: false
+  // Face unlock: a scan runs only when the user asks for one.
+  property bool faceConfigured: false
+  property bool faceAuthenticating: false
+  property bool faceUnavailable: false
+  property bool faceLockedOut: false
+  property int faceAttempts: 0
+  readonly property int maxFaceAttempts: 5
+  property var settings: SettingsModel.defaults()
+  property bool previewPending: false
+  // Null when the backdrop is turned off or failed to load: wallpaper then.
+  readonly property var backdrop: backdropLoader.item
   property int fingerprintUnreachedStreak: 0
   property bool fingerprintAttemptReachedDevice: false
   property bool fingerprintAttemptFastError: false
@@ -78,7 +93,7 @@ Item {
   function currentlyLocked() {
     return lockRequested || sessionLock.locked || sessionLock.secure
   }
-  readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating
+  readonly property bool authenticating: authenticatingPassword || fingerprintAuthenticating || faceAuthenticating
   // A prompt clears the unavailable notice before the attempt finishes.
   readonly property bool fingerprintUnavailable: FingerprintModel.isUnavailable(fingerprintProbeStreak) || (fingerprintConfigured && (!fingerprintAttemptReachedDevice || fingerprintAttemptFastError) && FingerprintModel.isUnavailable(fingerprintUnreachedStreak))
 
@@ -119,6 +134,7 @@ Item {
     pendingSessionLock = false
     pendingSessionLockTimer.stop()
     sessionLock.locked = true
+    endBackdropCapture()
   }
 
   // ext-session-lock outlives its client, and a restart carries no lock over, so
@@ -144,7 +160,7 @@ Item {
 
     strandedLock = false
     logEvent("lock-stranded: recovering")
-    beginLock()
+    beginLock(true)
   }
 
   function refreshBackground() {
@@ -192,6 +208,93 @@ Item {
     }
   }
 
+  function refreshFaceStatus() {
+    if (!faceCheckProc.running) faceCheckProc.running = true
+  }
+
+  // Only ever called for a user action on the lock screen; nothing retries it.
+  function startFace() {
+    if (!lockRequested || !sessionLock.secure || !faceConfigured) return
+    if (facePam.active || faceAuthenticating || authenticatingPassword) return
+    if (faceLockedOut) {
+      failureMessage = I18n.t("lock.sl7.faceLockedOut", "Too many face attempts, use your password")
+      runWake()
+      return
+    }
+
+    failureMessage = ""
+    faceUnavailable = false
+    faceAuthenticating = true
+    runWake()
+    faceWatchdog.restart()
+    if (!facePam.start()) handleFaceFinished(false, true)
+  }
+
+  // abort() delivers no completion signal, so the scan is closed here. The flag
+  // drops first, so a late result of this scan is ignored.
+  function stopFaceScan() {
+    faceAuthenticating = false
+    faceWatchdog.stop()
+    if (facePam.active) facePam.abort()
+  }
+
+  function cancelFace() {
+    if (!faceAuthenticating && !facePam.active) return
+    stopFaceScan()
+    runWake()
+    logEvent("face-cancelled")
+  }
+
+  // completed and error can both fire for one scan; settle it once.
+  function handleFaceFinished(matched, unavailable, message) {
+    if (!faceAuthenticating) return
+    faceAuthenticating = false
+    faceWatchdog.stop()
+    if (!lockRequested) return
+    if (matched) {
+      finishUnlock()
+      return
+    }
+
+    faceUnavailable = unavailable
+    faceAttempts += 1
+    if (faceAttempts >= maxFaceAttempts) {
+      faceLockedOut = true
+      logEvent("face-locked-out")
+      failureMessage = I18n.t("lock.sl7.faceLockedOut", "Too many face attempts, use your password")
+    } else if (message) {
+      failureMessage = message
+    } else {
+      failureMessage = unavailable
+        ? I18n.t("lock.sl7.faceUnavailable", "Face unlock unavailable")
+        : I18n.t("lock.sl7.faceNotRecognized", "Face not recognized")
+    }
+    runWake()
+  }
+
+  function endBackdropCapture() {
+    if (backdrop) backdrop.stop()
+  }
+
+  function clearBackdrop() {
+    if (backdrop) backdrop.clear()
+  }
+
+  function backdropUrl(screen) {
+    return backdrop ? backdrop.urlFor(screen) : ""
+  }
+
+  function showPreview() {
+    previewPending = false
+    previewVisible = true
+  }
+
+  function hidePreview() {
+    previewPending = false
+    previewVisible = false
+    if (!currentlyLocked()) clearBackdrop()
+  }
+
   function logEvent(event) {
     lastEvent = event
     lastEventAt = new Date().toISOString()
@@ -218,11 +321,17 @@ Item {
     fingerprintRetryTimer.stop()
     fingerprintReachTimer.stop()
     fingerprintResumeTimer.stop()
+    stopFaceScan()
+    faceAttempts = 0
+    faceLockedOut = false
+    faceUnavailable = false
     if (passwordPam.active) passwordPam.abort()
     if (fingerprintPam.active) fingerprintPam.abort()
   }
 
-  function beginLock() {
+  // recovering: the compositor already holds the session locked, so there is
+  // no desktop to take stills of.
+  function beginLock(recovering) {
     if (!passwordPamConfigured) {
       logEvent("lock-denied: missing-pam")
       return false
@@ -234,9 +343,18 @@ Item {
     logEvent("lock-requested")
     queueSessionLock()
 
+    // After the lock is queued, so nothing here can keep it from happening. The
+    // capture runs within the screen-stabilizing wait and adds no delay.
+    previewPending = false
+    previewVisible = false
+    clearBackdrop()
+    if (!recovering && backdrop) backdrop.start()
+
     Qt.callLater(function() {
       root.refreshBackground()
       root.refreshFingerprintStatus()
+      root.refreshFaceStatus()
+      settingsFile.reload()
     })
 
     return true
@@ -252,6 +370,7 @@ Item {
     resetAuthenticationState()
     idleBlankTimer.stop()
     sessionLock.locked = false
+    clearBackdrop()
     syncSessionLocked()
     logEvent("unlocked")
     runWake()
@@ -379,6 +498,7 @@ Item {
     var password = String(value || "")
     if (!lockRequested || authenticatingPassword || password.length === 0) return
 
+    stopFaceScan()
     runWake()
     pendingPassword = password
     failureMessage = ""
@@ -519,6 +639,7 @@ Item {
         sessionLockStabilizeTimer.stop()
         pendingSessionLockTimer.stop()
         root.resetAuthenticationState()
+        root.clearBackdrop()
         root.runWake()
       }
     }
@@ -547,11 +668,19 @@ Item {
         failedAttempts: root.failedAttempts
         inputEnabled: root.lockRequested
         loadBackground: root.locked
+        faceConfigured: root.faceConfigured
+        authenticatingFace: root.faceAuthenticating
+        faceError: root.faceUnavailable || root.faceLockedOut
+        backdropSource: root.backdropUrl(lockSurface.screen)
+        showClock: root.settings.clock
+        showDate: root.settings.date
         passwordText: root.enteredPassword
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
         onClearFailureRequested: root.failureMessage = ""
         onWakeRequested: root.runWake()
+        onFaceUnlockRequested: root.startFace()
+        onFaceUnlockCancelled: root.cancelFace()
       }
 
     }
@@ -586,13 +715,17 @@ Item {
       failedAttempts: 0
       inputEnabled: false
       loadBackground: root.previewVisible
+      faceConfigured: root.faceConfigured
+      backdropSource: root.backdropUrl(previewWindow.screen)
+      showClock: root.settings.clock
+      showDate: root.settings.date
       passwordText: ""
     }
 
     MouseArea {
       anchors.fill: parent
       acceptedButtons: Qt.LeftButton | Qt.RightButton
-      onClicked: root.previewVisible = false
+      onClicked: root.hidePreview()
     }
   }
 
@@ -640,6 +773,77 @@ Item {
 
     onError: function(error) {
       root.settleFingerprintAttempt(true)
+    }
+  }
+
+  PamContext {
+    id: facePam
+    config: "omarchy-lock-face"
+    user: root.userName
+
+    onCompleted: function(result) {
+      root.handleFaceFinished(result === PamResult.Success, result === PamResult.Error)
+    }
+
+    onError: function(error) {
+      root.handleFaceFinished(false, true)
+    }
+  }
+
+  Timer {
+    id: faceWatchdog
+    // howdy's own timeout is 4 s; never let a scan hold the camera past 5 s.
+    interval: 5000
+    repeat: false
+    onTriggered: {
+      if (!root.faceAuthenticating) return
+      root.logEvent("face-timeout")
+      root.handleFaceFinished(false, false, I18n.t("lock.sl7.faceTimedOut", "Face unlock timed out"))
+      if (facePam.active) facePam.abort()
+    }
+  }
+
+  // The models are root-only, so the session cannot read them. Trust the PAM
+  // service and the enrolled marker written by omarchy-sl7-faceunlock instead,
+  // and only when root owns them and the session cannot rewrite them.
+  Process {
+    id: faceCheckProc
+    command: ["bash", "-c", [
+      "f=/etc/pam.d/omarchy-lock-face",
+      "m=/var/lib/sl7-faceunlock/enrolled-${USER}",
+      "[[ -f $f && -s $m && -e /usr/lib/security/pam_howdy.so ]] || { echo no; exit 0; }",
+      "[[ $(stat -c %u $f) == 0 && $(stat -c %u $m) == 0 ]] || { echo no; exit 0; }",
+      "[[ -z $(find $f $m -perm /go+w -print -quit) ]] || { echo no; exit 0; }",
+      "grep -q 'pam_howdy[.]so' $f || { echo no; exit 0; }",
+      "echo yes"
+    ].join("; ")]
+    stdout: StdioCollector { id: faceCheckStdout; waitForEnd: true }
+    onExited: {
+      root.faceConfigured = String(faceCheckStdout.text || "").trim() === "yes"
+      if (!root.faceConfigured) root.cancelFace()
+    }
+  }
+
+  FileView {
+    id: settingsFile
+    path: root.home + "/.config/omarchy/sl7-lock.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.settings = SettingsModel.parse(text())
+    onLoadFailed: root.settings = SettingsModel.parse("")
+    onFileChanged: reload()
+  }
+
+  Loader {
+    id: backdropLoader
+    active: root.settings.background === "desktop"
+    source: "Backdrop.qml"
+  }
+
+  Connections {
+    target: root.backdrop
+    function onFinished() {
+      if (root.previewPending) root.showPreview()
     }
   }
 
@@ -872,7 +1076,7 @@ Item {
       // Only a password check in flight should hold the display up. The
       // fingerprint PAM stays armed for the whole lock, so gating on
       // `authenticating` here would keep the panel lit until unlock.
-      if (root.lockRequested && !root.authenticatingPassword) root.runBlank()
+      if (root.lockRequested && !root.authenticatingPassword && !root.faceAuthenticating) root.runBlank()
     }
   }
 
@@ -886,7 +1090,7 @@ Item {
     timeout: idleBlankTimer.idleMs / 1000
     respectInhibitors: false
     onIsIdleChanged: {
-      if (isIdle && root.lockRequested && !root.authenticatingPassword && !idleBlankTimer.running) root.runBlank()
+      if (isIdle && root.lockRequested && !root.authenticatingPassword && !root.faceAuthenticating && !idleBlankTimer.running) root.runBlank()
     }
   }
 
@@ -946,6 +1150,13 @@ Item {
     else armBlankTimer()
   }
 
+  // A scan holds the blank timer, as a password check does.
+  onFaceAuthenticatingChanged: {
+    if (!lockRequested) return
+    if (faceAuthenticating) idleBlankTimer.stop()
+    else armBlankTimer()
+  }
+
   FileView {
     path: "/etc/pam.d/omarchy-lock-password"
     watchChanges: true
@@ -970,6 +1181,7 @@ Item {
     knownScreenCount = realScreenCount()
     refreshBackground()
     refreshFingerprintStatus()
+    refreshFaceStatus()
     checkStrandedLock()
   }
 
@@ -996,6 +1208,7 @@ Item {
 
     function status(): string {
       return JSON.stringify({
+        sl7Lock: true,
         locked: root.currentlyLocked(),
         requested: root.lockRequested,
         pending: root.pendingSessionLock,
@@ -1005,21 +1218,42 @@ Item {
         passwordPam: root.passwordPamConfigured,
         fingerprint: root.fingerprintConfigured,
         fingerprintUnavailable: root.fingerprintUnavailable,
+        face: root.faceConfigured,
+        faceScanning: root.faceAuthenticating,
+        faceAttempts: root.faceAttempts,
+        faceLockedOut: root.faceLockedOut,
+        faceUnavailable: root.faceUnavailable,
+        background: root.settings.background,
+        backdropLoaded: root.backdrop !== null,
+        backdropStills: root.backdrop ? Object.keys(root.backdrop.stills).length : 0,
         authenticating: root.authenticating,
         lastEvent: root.lastEvent,
         lastEventAt: root.lastEventAt
       })
     }
 
+    // Takes the desktop stills the same way a lock does, without locking.
     function preview(): string {
       root.refreshBackground()
       root.refreshFingerprintStatus()
-      root.previewVisible = true
+      root.refreshFaceStatus()
+      if (!root.currentlyLocked() && !root.previewVisible && root.backdrop) {
+        root.previewPending = true
+        root.backdrop.start()
+      } else {
+        root.showPreview()
+      }
       return "ok"
     }
 
     function hidePreview(): string {
-      root.previewVisible = false
+      root.hidePreview()
+      return "ok"
+    }
+
+    function cancelFace(): string {
+      if (!root.faceAuthenticating && !facePam.active) return "idle"
+      root.cancelFace()
       return "ok"
     }
   }

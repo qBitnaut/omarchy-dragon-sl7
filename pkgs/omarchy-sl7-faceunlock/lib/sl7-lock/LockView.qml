@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -20,6 +21,13 @@ Item {
   property bool inputEnabled: true
   property bool loadBackground: true
   property string passwordText: ""
+  property bool faceConfigured: false
+  property bool authenticatingFace: false
+  property bool faceError: false
+  // In-memory still of this screen; empty means the wallpaper.
+  property url backdropSource: ""
+  property bool showClock: false
+  property bool showDate: false
   property bool syncingPasswordText: false
   property bool viewReady: false
 
@@ -30,9 +38,11 @@ Item {
   readonly property int fieldFontSize: Math.round(Style.font.heading * 1.125)
   readonly property int passwordDotFontSize: Math.round(Style.font.heading * 1.33)
   readonly property int passwordDotLetterSpacing: Math.round(Style.font.heading * 0.19)
-  // Space to keep clear on each side of the field for the fingerprint icon
+  readonly property int faceIconSize: Math.round(fieldFontSize * 1.2)
+  // Space to keep clear on each side of the field for the biometric icon
   // (icon width plus a gap) so the centered dots never run under it.
-  readonly property real fingerprintReserve: fingerprintConfigured ? Math.round(fingerprintIcon.implicitWidth + 12) : 0
+  readonly property real fingerprintReserve: faceConfigured ? faceIconSize + 12
+    : (fingerprintConfigured ? Math.round(fingerprintIcon.implicitWidth + 12) : 0)
   // Shrink the dots to fit once the password outgrows the field, so every
   // keystroke stays visible — otherwise long passwords clip with no feedback.
   readonly property real passwordDotScale: dotMetrics.advanceWidth > 0
@@ -51,6 +61,8 @@ Item {
   signal passwordTextEdited(string password)
   signal clearFailureRequested()
   signal wakeRequested()
+  signal faceUnlockRequested()
+  signal faceUnlockCancelled()
 
   function forcePasswordFocus() {
     passwordInput.forceActiveFocus()
@@ -116,6 +128,12 @@ Item {
     text: "●".repeat(passwordInput.text.length)
   }
 
+  SystemClock {
+    id: clock
+    precision: SystemClock.Minutes
+    enabled: root.showClock || root.showDate
+  }
+
   Rectangle {
     anchors.fill: parent
     color: Commons.Color.background
@@ -149,11 +167,69 @@ Item {
       contrast: -0.08
     }
 
+    // The desktop still over the wallpaper, only ever drawn blurred and dimmed.
+    Image {
+      id: backdrop
+      anchors.fill: parent
+      // Left cached: a grab result is only found through the pixmap cache.
+      source: root.loadBackground ? root.backdropSource : ""
+      smooth: true
+      visible: false
+    }
+
+    MultiEffect {
+      objectName: "lockBackdrop"
+      anchors.fill: backdrop
+      source: backdrop
+      visible: backdrop.status === Image.Ready
+      autoPaddingEnabled: false
+      blurEnabled: true
+      blur: 1.0
+      blurMax: 64
+      blurMultiplier: 1.5
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      visible: backdrop.status === Image.Ready
+      color: Commons.Color.background
+      opacity: 0.45
+    }
+
     MouseArea {
       anchors.fill: parent
       hoverEnabled: true
       onClicked: { root.wakeRequested(); root.forcePasswordFocus() }
       onPositionChanged: root.wakeRequested()
+    }
+
+    Column {
+      anchors.bottom: inputField.top
+      anchors.bottomMargin: 48
+      anchors.horizontalCenter: inputField.horizontalCenter
+      spacing: 4
+
+      Text {
+        objectName: "lockClock"
+        textFormat: Text.PlainText
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: root.showClock
+        text: clock.date.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+        color: Commons.Color.lock.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.displayLarge * 3
+      }
+
+      Text {
+        objectName: "lockDate"
+        textFormat: Text.PlainText
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: root.showDate
+        text: clock.date.toLocaleDateString(Qt.locale(Commons.I18n.formatLocale), Locale.LongFormat)
+        color: Commons.Color.lock.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.heading
+      }
     }
 
     BorderSurface {
@@ -232,6 +308,11 @@ Item {
             event.accepted = true
             return
           }
+          if (event.key === Qt.Key_Escape && root.authenticatingFace) {
+            root.faceUnlockCancelled()
+            event.accepted = true
+            return
+          }
           if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
             root.passwordTextEdited("")
             event.accepted = true
@@ -242,12 +323,14 @@ Item {
       Text {
         textFormat: Text.PlainText
         anchors.fill: passwordInput
-        text: root.authenticatingPassword ? Commons.I18n.t("lock.checking") : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText)
+        text: root.authenticatingPassword ? Commons.I18n.t("lock.checking")
+          : root.authenticatingFace ? Commons.I18n.t("lock.sl7.lookingForFace", "Looking for your face…")
+          : (root.failureMessage.length > 0 ? root.failureMessage : root.placeholderText)
         visible: passwordInput.text.length === 0
-        color: root.authenticatingPassword ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder)
+        color: root.authenticatingPassword || root.authenticatingFace ? Commons.Color.lock.text : (root.failureMessage.length > 0 ? Commons.Color.lock.textError : Commons.Color.lock.placeholder)
         font.family: Style.font.family
         font.pixelSize: root.fieldFontSize
-        font.italic: !root.authenticatingPassword && root.failureMessage.length > 0
+        font.italic: !root.authenticatingPassword && !root.authenticatingFace && root.failureMessage.length > 0
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
@@ -265,13 +348,94 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: inputField.borderRight + 18
         anchors.verticalCenter: parent.verticalCenter
-        visible: root.fingerprintConfigured
+        // The face icon takes this slot; fingerprint unlock keeps running.
+        visible: root.fingerprintConfigured && !root.faceConfigured
         text: root.fingerprintUnavailable ? "󰺱" : "󰈷"
         color: root.fingerprintUnavailable ? Commons.Color.lock.textError : Commons.Color.lock.placeholder
         font.family: Style.font.family
         font.pixelSize: Math.round(root.fieldFontSize * 1.1)
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+      }
+
+      // Face unlock, in the same slot: click to scan, click again to cancel.
+      Item {
+        id: faceIcon
+        objectName: "faceUnlockButton"
+        anchors.right: parent.right
+        anchors.rightMargin: inputField.borderRight + 18
+        anchors.verticalCenter: parent.verticalCenter
+        width: root.faceIconSize
+        height: root.faceIconSize
+        visible: root.faceConfigured
+
+        readonly property color tint: root.faceError ? Commons.Color.lock.textError
+          : root.authenticatingFace ? Commons.Color.lock.borderActive
+          : faceArea.containsMouse ? Commons.Color.lock.text
+          : Commons.Color.lock.placeholder
+
+        Image {
+          id: faceImage
+          anchors.fill: parent
+          source: "biometric-line.svg"
+          fillMode: Image.PreserveAspectFit
+          sourceSize.width: Math.round(root.faceIconSize * Screen.devicePixelRatio)
+          sourceSize.height: Math.round(root.faceIconSize * Screen.devicePixelRatio)
+          // Kept as a hidden layer so the effect can sample it as a texture.
+          visible: false
+          layer.enabled: true
+        }
+
+        // Paint the theme colour through the icon's alpha, as the tray does:
+        // MultiEffect colorization would keep the source's lightness.
+        Rectangle {
+          anchors.fill: faceImage
+          color: faceIcon.tint
+          visible: faceImage.status === Image.Ready
+          layer.enabled: visible
+          layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: faceImage
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+          }
+        }
+
+        // Stands in if the SVG is missing or does not load.
+        Text {
+          textFormat: Text.PlainText
+          anchors.centerIn: parent
+          visible: faceImage.status === Image.Error
+          text: "󰩉"
+          color: faceIcon.tint
+          font.family: Style.font.family
+          font.pixelSize: root.faceIconSize
+        }
+
+        SequentialAnimation on opacity {
+          running: root.authenticatingFace && !Style.reduceMotion
+          loops: Animation.Infinite
+          onRunningChanged: if (!running) faceIcon.opacity = 1
+          NumberAnimation { to: 0.4; duration: Style.duration(500); easing.type: Easing.InOutSine }
+          NumberAnimation { to: 1; duration: Style.duration(500); easing.type: Easing.InOutSine }
+        }
+
+        MouseArea {
+          id: faceArea
+          anchors.centerIn: parent
+          width: root.faceIconSize + 24
+          height: inputField.height
+          enabled: root.inputEnabled && !root.authenticatingPassword
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onPositionChanged: root.wakeRequested()
+          onClicked: {
+            root.wakeRequested()
+            root.forcePasswordFocus()
+            if (root.authenticatingFace) root.faceUnlockCancelled()
+            else root.faceUnlockRequested()
+          }
+        }
       }
     }
 
