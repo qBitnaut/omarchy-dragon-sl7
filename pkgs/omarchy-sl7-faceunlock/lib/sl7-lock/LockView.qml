@@ -145,10 +145,22 @@ Item {
     text: "●".repeat(passwordInput.text.length)
   }
 
-  SystemClock {
+  // Not SystemClock: its next tick is scheduled before suspend and keeps the
+  // old countdown after wake, so the lock screen showed hours-old time. This
+  // re-reads the wall clock every few seconds and only publishes a new value
+  // when the minute changes.
+  Timer {
     id: clock
-    precision: SystemClock.Minutes
-    enabled: root.showClock || root.showDate
+    property date date: new Date()
+    interval: 5000
+    repeat: true
+    running: root.showClock || root.showDate
+    triggeredOnStart: true
+    onTriggered: {
+      const now = new Date()
+      if (Math.floor(now.getTime() / 60000) !== Math.floor(date.getTime() / 60000))
+        date = now
+    }
   }
 
   Rectangle {
